@@ -178,6 +178,7 @@ void refreshCounterView() {
         MtgTile &tile = gView.tiles[gView.tileCount++];
         std::snprintf(tile.label, sizeof(tile.label), "%s", entry.label.c_str());
         tile.value = entry.value;
+        tile.icon = mtg_icons::fromId(entry.id);
         tile.selected = gView.selected == MtgCounter::Dynamic && gActiveTracker == pos;
         if (entry.id == "commander_deaths") tile.accent = 0;
         else if (entry.id == "commander_damage") tile.accent = 1;
@@ -229,6 +230,7 @@ void refreshCounterView() {
                 MtgTile &tile = gView.dragTiles[gView.dragTileCount++];
                 std::snprintf(tile.label, sizeof(tile.label), "%s", entry.label.c_str());
                 tile.value = entry.value;
+                tile.icon = mtg_icons::fromId(entry.id);
                 tile.selected = false;
                 if (entry.id == "commander_deaths") tile.accent = 0;
                 else if (entry.id == "commander_damage") tile.accent = 1;
@@ -262,6 +264,7 @@ void refreshCounterView() {
         const CounterDef &definition = gAvailable[size_t(pos)];
         std::snprintf(choice.label,sizeof(choice.label),"%s",
                       definition.label.c_str());
+        choice.icon = mtg_icons::fromId(definition.id);
         choice.checked = alreadyActive(definition.id);
     }
 }

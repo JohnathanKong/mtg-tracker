@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include "mtg_icon_ids.h"
 
 // Life, commander casts and derived next-cast tax are permanently visible.
 // The four tile slots are populated from the deck's selected trackers;
@@ -11,10 +12,12 @@ struct MtgTile {
     char label[36]{};
     int value = 0;
     uint8_t accent = 0;
+    mtg_icons::Icon icon = mtg_icons::Icon::Custom;
     bool selected = false;
 };
 struct MtgMenuChoice {
     char label[36]{};
+    mtg_icons::Icon icon = mtg_icons::Icon::Custom;
     bool checked = false;
 };
 

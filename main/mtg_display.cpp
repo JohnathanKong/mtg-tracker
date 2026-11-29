@@ -8,6 +8,7 @@
 
 #include "mtg_display.h"
 #include "mtg_ui_geometry.h"
+#include "mtg_icon_assets.h"
 #include "panel_init_commands.h"
 #include "fonts/FreeSans9pt7b.h"
 #include "fonts/FreeSans18pt7b.h"
@@ -660,57 +661,14 @@ void softDisc(float cx, float cy, float radius,
             if(alpha>0) blendInk(x,y,r,g,b,int(alpha*235));
         }
 }
-void bottomIcon(int cx, int cy, const char *label, bool selected) {
-    char lower[36]{};
-    for (int i = 0; i < 35 && label[i]; ++i)
-        lower[i] = char(std::tolower(static_cast<unsigned char>(label[i])));
-    const uint8_t red = selected ? 214 : 178;
-    const uint8_t green = selected ? 252 : 236;
-    const uint8_t blue = selected ? 241 : 225;
-    if (std::strstr(lower, "poison") || std::strstr(lower, "death")) {
-        softDisc(cx,cy-2,7.2f,red,green,blue);
-        softDisc(cx-2.5f,cy-3,1.6f,13,39,44);
-        softDisc(cx+2.5f,cy-3,1.6f,13,39,44);
-        softStroke(cx-4,cy+4,cx+4,cy+4,2.2f,red,green,blue);
-        softStroke(cx-2,cy+4,cx-2,cy+7,2.0f,red,green,blue);
-        softStroke(cx+2,cy+4,cx+2,cy+7,2.0f,red,green,blue);
-    } else if (std::strstr(lower,"experience") || std::strstr(lower,"storm")) {
-        // Filled crystalline star with crisp centre, instead of eight
-        // almost-invisible one-pixel hairlines.
-        for(int i=0;i<8;++i) {
-            const float a = float(i)*.78539816f;
-            const float r = (i&1)?5.5f:9.1f;
-            softStroke(cx,cy,cx+std::cos(a)*r,cy+std::sin(a)*r,
-                       i&1?2.4f:3.0f,red,green,blue);
+// Exact-size antialiased icon, with the approved color unchanged on selection.
+void drawTrackerIcon(int x,int y,mtg_icons::Icon icon) {
+    const auto &s=mtg_icons::sprite(icon);
+    for(int py=0;py<mtg_icons::kSize;++py)
+        for(int px=0;px<mtg_icons::kSize;++px) {
+            const int alpha=s.alpha[py*mtg_icons::kSize+px];
+            if(alpha)blendInk(x+px,y+py,s.red,s.green,s.blue,alpha);
         }
-        softDisc(cx,cy,2.5f,205,255,239);
-    } else if (std::strstr(lower,"treasure")) {
-        // A recognizable filled treasure chest: metal lid, dark face and
-        // bright clasp remain legible at this screen's native pixel pitch.
-        softCapsule(cx-9,cy-5,18,13,3,231,186,90);
-        softStroke(cx-8,cy-3,cx+8,cy-3,2.7f,245,210,122);
-        softStroke(cx-8,cy+6,cx+8,cy+6,1.7f,171,120,60);
-        softStroke(cx-2,cy-8,cx+2,cy-8,2.0f,236,192,108);
-        softStroke(cx-2,cy-8,cx-2,cy-5,1.6f,236,192,108);
-        softStroke(cx+2,cy-8,cx+2,cy-5,1.6f,236,192,108);
-        softDisc(cx,cy+1,2.1f,255,226,141);
-    } else if (std::strstr(lower,"energy")) {
-        softStroke(cx+2,cy-9,cx-5,cy,2.7f,red,green,blue);
-        softStroke(cx-5,cy,cx+2,cy,2.7f,red,green,blue);
-        softStroke(cx+2,cy,cx-2,cy+9,2.7f,red,green,blue);
-    } else if (std::strstr(lower,"rad")) {
-        softDisc(cx,cy,2.3f,red,green,blue);
-        for(int i=0;i<3;++i) {
-            float a = float(i)*2.0943951f;
-            softDisc(cx+std::cos(a)*6.5f,cy+std::sin(a)*6.5f,2.5f,red,green,blue);
-        }
-    } else {
-        // Neutral rune for user-defined counters without a known icon.
-        softStroke(cx,cy-8,cx+7,cy,1.6f,red,green,blue);
-        softStroke(cx+7,cy,cx,cy+8,1.6f,red,green,blue);
-        softStroke(cx,cy+8,cx-7,cy,1.6f,red,green,blue);
-        softStroke(cx-7,cy,cx,cy-8,1.6f,red,green,blue);
-    }
 }
 // The reference has beautiful jewel-enamel teal and antique-brass counter
 // frames. Reuse those actual pixels (compressed into 106x25) instead of
@@ -749,15 +707,7 @@ void drawSmallCounter(int x,int y,const MtgTile &tile,int index) {
     const bool pulse=gBottomAnimation==BottomAnimation::Pulse &&
                      gAnimatedTile==index && gAnimationProgress<0.5f;
     drawPaintedCounterFrame(x,y,index,tile.selected||pulse);
-    char lower[36]{};
-    for (int i=0;i<35 && tile.label[i];++i)
-        lower[i]=char(std::tolower(static_cast<unsigned char>(tile.label[i])));
-    if (std::strstr(lower,"poison")||std::strstr(lower,"death"))
-        assetBlit(poisonAsset,x+14,y+5,18,21);
-    else if (std::strstr(lower,"experience")||std::strstr(lower,"storm"))
-        assetBlit(experienceAsset,x+15,y+5,24,21);
-    else
-        bottomIcon(x+23,y+16,tile.label,tile.selected);
+    drawTrackerIcon(x+11,y+4,tile.icon);
     char value[20];
     std::snprintf(value,sizeof(value),"%d",tile.value);
     // The master has a built-in separator; only the dynamic value is drawn.
@@ -788,7 +738,8 @@ void drawEditDynamic(const MtgGameView &view) {
         assetBlit(view.choices[i].checked ?
                   editorRowChecked : editorRowUnchecked,55,y,250,39);
         drawCheckBox(69,y+10,view.choices[i].checked);
-        atlasText({101,y+7,186,25},view.choices[i].label,0,
+        drawTrackerIcon(100,y+8,view.choices[i].icon);
+        atlasText({128,y+7,159,25},view.choices[i].label,0,
                   view.choices[i].checked?kIvory:kMuted);
     }
     gCounterClip=false;
@@ -1280,6 +1231,7 @@ DirtyRows calculateDamage(const PendingStatus &before,
             dirty.add(94, 112);
         for (int i = 0; i < b.choiceCount && i < 5; ++i)
             if (a.choices[i].checked != b.choices[i].checked ||
+                a.choices[i].icon != b.choices[i].icon ||
                 std::strcmp(a.choices[i].label,b.choices[i].label) != 0) {
                 dirty.add(109,296);
                 break;
@@ -1315,6 +1267,7 @@ DirtyRows calculateDamage(const PendingStatus &before,
         tilesChanged |= a.tiles[i].value != b.tiles[i].value ||
                         a.tiles[i].selected != b.tiles[i].selected ||
                         a.tiles[i].accent != b.tiles[i].accent ||
+                        a.tiles[i].icon != b.tiles[i].icon ||
                         std::strcmp(a.tiles[i].label,b.tiles[i].label) != 0;
     if (tilesChanged) dirty.add(252, 297);
     return dirty;

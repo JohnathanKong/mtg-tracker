@@ -114,6 +114,33 @@ class EmbeddedUiTests(unittest.TestCase):
             self.assertIn(f'_binary_{name}_rgba_start', source)
             self.assertNotIn(f'_binary_generated_{name}_rgba_start', source)
 
+    def test_tracker_icons(self):
+        import re
+        from xml.etree import ElementTree as ET
+        ids = ["poison","rad","commander_deaths","experience","energy","treasures","storm","tickets","speed","ring","dungeon","monarch","initiative","citys_blessing","day_night","emblems","mana_pool","turn","custom"]
+        colors = ["#B6CE81","#E4CF58","#DCA9A9","#62DCD9","#F2CE65","#DAB35C","#A9C9F4","#E5A36B","#F0A76B","#E9C363","#C0B9B0","#E9C363","#D87F76","#F4DA90","#B7BCEB","#BD9BE8","#94C9ED","#DDC69A","#C2C6CE"]
+        header = (MAIN / "mtg_icon_assets.h").read_text()
+        catalog = (MAIN / "mtg_icon_ids.h").read_text()
+        blocks = re.findall(r"// (\w+): [^\n]+\n    \{(\d+),(\d+),(\d+), \{([\s\S]*?)\n    \}\},", header)
+        self.assertEqual([b[0] for b in blocks], ids)
+        masks = set()
+        for (name, r, g, b, raw), color in zip(blocks, colors):
+            alpha = tuple(map(int, re.findall(r"\d+", raw)))
+            self.assertEqual(len(alpha), 24 * 24)
+            self.assertEqual(max(alpha), 255)
+            self.assertGreater(sum(a > 0 for a in alpha), 60)
+            self.assertTrue(any(0 < a < 255 for a in alpha))
+            self.assertNotIn(alpha, masks)
+            masks.add(alpha)
+            self.assertEqual("#%02X%02X%02X" % (int(r),int(g),int(b)), color)
+            source = MAIN.parent / "assets" / "tracker_icons" / (name + ".svg")
+            self.assertEqual(ET.parse(source).getroot().attrib["stroke"], color)
+            if name != "custom":
+                self.assertIn('id == "' + name + '"', catalog)
+        game = (MAIN / "mtg_game.cpp").read_text()
+        self.assertEqual(game.count("tile.icon = mtg_icons::fromId(entry.id)"), 2)
+        self.assertIn("choice.icon = mtg_icons::fromId(definition.id)", game)
+
     def test_antialiased_serif_glyphs(self):
         content = (MAIN / "ui_font_atlas.lz4").read_bytes()
         declared = struct.unpack_from("<I", content)[0]
