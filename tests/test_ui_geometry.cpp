@@ -10,6 +10,17 @@ int main() {
     assert(kDamageLeft==48 && kDamageRight==310);
     assert(kDamageTop==204 && kDamageBottom==247);
     assert(kDamageTravel==264);
+    assert(damageControlAt(kDamageRemoveX,kDamageControlY)==-1);
+    assert(damageControlAt(kDamageAddX,kDamageControlY)==1);
+    assert(damageControlAt(14,200)==-1);
+    assert(damageControlAt(345,249)==1);
+    assert(damageControlAt(48,218)==0);
+    assert(damageControlAt(310,218)==0);
+    assert(damageControlAt(31,199)==0);
+    assert(damageControlAt(326,250)==0);
+    for(const auto &plaque:kPlayers)
+        for(int x=plaque.x;x<plaque.x+plaque.w;++x)
+            assert(damageControlAt(x,218)==0);
     assert(kDamageTravel>kDamageRight-kDamageLeft);
     assert(damageDragOffset(-100,0,1)==0);
     assert(damageDragOffset(100,0,2)==0);

@@ -666,6 +666,11 @@ void changeOpponentCount(int delta) {
         gOpponentDamage[gOpponentCount] = 0;
         ++gOpponentCount;
         gOpponentPage = (gOpponentCount - 1) / 3;
+        // A new slot is an independent damage source, including a second
+        // commander controlled by the same opponent. Select it for the dial.
+        gOpponentSelected = gOpponentCount - 1;
+        gActiveTracker = -1;
+        gView.selected = MtgCounter::CommanderDamage;
     } else if (delta < 0 && gOpponentCount > 1) {
         --gOpponentCount;
         gOpponentDamage[gOpponentCount] = 0;
@@ -767,11 +772,8 @@ void tap(int x, int y) {
 
     if (y < 94) {
         gView.screen = MtgScreen::ChooseDeck;
-    } else if (y >= 204 && y <= 246 && x >= 18 && x < 48) {
-        changeOpponentCount(-1);
-        return;
-    } else if (y >= 204 && y <= 246 && x >= 311 && x <= 341) {
-        changeOpponentCount(+1);
+    } else if (const int control = mtg_ui::damageControlAt(x,y); control!=0) {
+        changeOpponentCount(control);
         return;
     } else if (y >= 204 && y <= 247 && x >= 48 && x < 311) {
         int segment = x < 136 ? 0 : x < 224 ? 1 : 2;
@@ -906,8 +908,9 @@ void task(void *) {
             // of the dashboard, just like the prior gesture handler. Player
             // damage has its own swipe region; EDIT remains a tap target.
             const bool damageSwipe = mtg_ui::isDamageSwipeRegion(startY);
+            const bool damageControl = mtg_ui::damageControlAt(startX,startY)!=0;
             if (!holdTriggered && gView.screen==MtgScreen::Dashboard &&
-                damageSwipe) {
+                damageSwipe && !damageControl) {
                 const int dx=x-startX, dy=y-startY;
                 if (!draggingDamagePages && std::abs(dx)>=10 &&
                     std::abs(dx)>std::abs(dy)) {
@@ -969,7 +972,13 @@ void task(void *) {
         if (!currentlyDown && down && !holdTriggered) {
             const int dx = touchX - startX;
             const int dy = touchY - startY;
-            if (draggingDamagePages) {
+            if (gView.screen==MtgScreen::Dashboard &&
+                mtg_ui::damageControlAt(startX,startY)!=0) {
+                // A little touch jitter must not turn a button press into
+                // a carousel drag. A deliberate larger movement is ignored.
+                if(std::abs(dx)<24 && std::abs(dy)<24)
+                    tap(startX,startY);
+            } else if (draggingDamagePages) {
                 gOpponentPage=mtg_ui::damageReleasePage(dx,gOpponentPage,
                                                        gView.damagePageCount);
                 gView.damageDragActive=false;

@@ -19,6 +19,17 @@ constexpr int kDamageTop=kPlayers[0].y;
 constexpr int kDamageBottom=kPlayers[0].y+kPlayers[0].h-1;
 constexpr int kDamageTravel=3*(kPlayers[1].x-kPlayers[0].x);
 constexpr int kDamageCommitThreshold=68;
+// Visible control centers match the original side jewels. Their hit zones
+// extend vertically and outward, but never into the three moving plaques.
+constexpr int kDamageRemoveX=31,kDamageAddX=326,kDamageControlY=218;
+constexpr Rect kDamageRemoveHit{14,200,34,50};
+constexpr Rect kDamageAddHit{311,200,35,50};
+constexpr int damageControlAt(int x,int y) {
+    if (y<200 || y>=250) return 0;
+    if (x>=kDamageRemoveHit.x && x<kDamageRemoveHit.x+kDamageRemoveHit.w) return -1;
+    if (x>=kDamageAddHit.x && x<kDamageAddHit.x+kDamageAddHit.w) return 1;
+    return 0;
+}
 constexpr bool isDamageSwipeRegion(int y) { return y>=185 && y<=249; }
 constexpr int damageDragOffset(int dx,int page,int pages) {
     if ((dx<0 && page>=pages-1) || (dx>0 && page<=0)) return 0;

@@ -813,6 +813,18 @@ void drawEditScrollOnly(const MtgGameView &view) {
 
 // Damage plaques, labels and totals travel together as one component.
 // The gilded container, title, side controls and rest of the HUD stay put.
+// These are functional icons, not typeface glyphs. The old thin plus/minus
+// disappeared against the jewel highlights. Preserve the painted gold
+// surroundings; use a single dark, high-contrast center for each symbol.
+void drawDamageControls() {
+    constexpr int y=mtg_ui::kDamageControlY;
+    for (const int x : {mtg_ui::kDamageRemoveX,mtg_ui::kDamageAddX}) {
+        softDisc(float(x),float(y),9.5f,5,24,27);
+        softStroke(float(x-5),float(y),float(x+5),float(y),3.0f,255,238,187);
+        if(x==mtg_ui::kDamageAddX)
+            softStroke(float(x),float(y-5),float(x),float(y+5),3.0f,255,238,187);
+    }
+}
 void drawDamagePage(const int *indices,const int *values,int selected,int shift) {
     for(int slot=0;slot<3;++slot) {
         const int opponent=indices[slot];
@@ -1005,10 +1017,7 @@ void drawDashboard(const MtgGameView &view) {
     atlasText({mtg_ui::kTax.x,mtg_ui::kTax.y,mtg_ui::kTax.w,mtg_ui::kTax.h},
               number,1,kIvory);
 
-    // Small functional deviation from the concept: the side jewels are
-    // also remove/add-opponent buttons, with a live minus/plus glyph.
-    atlasText({22,209,20,21},"-",1,kIvory);
-    atlasText({316,209,20,21},"+",1,kIvory);
+    drawDamageControls();
     drawDamagePage(view.damageIndices,view.damageValues,view.selectedDamage,0);
     // No oversized shared tray: its corners escaped the round safe area.
     // Individual capsules and Edit all remain inside the native circle.
