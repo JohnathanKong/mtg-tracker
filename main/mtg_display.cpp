@@ -1782,14 +1782,20 @@ bool presentRows(int startRow, int endRow) {
     }
     return true;
 }
-// Transfer only rows actually covered by the rising menu. The exposed
-// dashboard remains untouched on the LCD, not merely redrawn in place.
+// Present the rising overlay as ONE logical LCD window, not a series
+// of independently addressed 32-row rectangles. ESP-IDF's SPI LCD IO
+// queues the bounded DMA chunks under the same RAM-write command and
+// invokes onColorDone only when the last chunk completes.
+// gNavIncoming stays immutable until this synchronous wait returns.
 bool presentUpwardFrame(int top) {
     top=std::clamp(top,0,kHeight);
-    for(int end=kHeight;end>top;) {
-        const auto band=mtg_menu_slide::upwardBand(end,kRowsPerTransfer,top);
-        if(!presentRows(band.start,band.end)) return false;
-        end=band.start;
+    if(top==kHeight) return true;
+    if(!check(esp_lcd_panel_draw_bitmap(gPanel,0,top,kWidth,kHeight,
+                                      gNavIncoming),"LCD overlay draw"))
+        return false;
+    if(xSemaphoreTake(gTransferDone,pdMS_TO_TICKS(1500))!=pdTRUE) {
+        ESP_LOGE(kTag,"LCD overlay DMA transfer timeout");
+        return false;
     }
     return true;
 }
@@ -1965,7 +1971,10 @@ bool initDisplayHardware() {
     ioConfig.dc_gpio_num = static_cast<gpio_num_t>(-1);
     ioConfig.spi_mode = 0;
     ioConfig.pclk_hz = 40 * 1000 * 1000;
-    ioConfig.trans_queue_depth = 10;
+    // A PSRAM-backed logical window is automatically bounced through
+    // internal DMA buffers. Limit the in-flight queue to two chunks so
+    // a large overlay does not require ten simultaneous SRAM copies.
+    ioConfig.trans_queue_depth = 2;
     ioConfig.on_color_trans_done = onColorDone;
     ioConfig.user_ctx = gTransferDone;
     ioConfig.lcd_cmd_bits = 32;
@@ -2088,13 +2097,19 @@ void displayTask(void *) {
             if(gNavSliding) {
                 if(!gNavStartedUs)
                     gNavStartedUs=esp_timer_get_time()-mtg_menu_slide::kFirstMotionUs;
-                const int moved=360-mtg_menu_slide::offset(
-                    esp_timer_get_time()-gNavStartedUs,1);
+                const int64_t frameStart=esp_timer_get_time();
+                const int moved=360-mtg_menu_slide::offset(frameStart-gNavStartedUs,1);
                 if(rebuild || moved!=gNavLastMoved) {
                     const int top=mtg_menu_slide::upwardOverlay(
                         gFrame,gNavOutgoing,gNavIncoming,kWidth,kHeight,moved);
+                    // Source is the cached menu itself. Its first 'moved'
+                    // rows are exactly the entering overlay rectangle.
+                    // No further composition or unrelated LCD calls occur
+                    // before the entire logical window is transferred.
                     if(!presentUpwardFrame(top)) break;
                     gNavLastMoved=moved;
+                    ESP_LOGD(kTag,"Overlay y=%d transfer=%ld ms",top,
+                        static_cast<long>((esp_timer_get_time()-frameStart)/1000));
                 }
                 if(moved==360) gNavSliding=false;
             } else if(gMenuSliding && !rebuild) {

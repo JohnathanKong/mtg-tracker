@@ -42,10 +42,12 @@ class MainMenuTests(unittest.TestCase):
     def test_vertical_transfer_order(self):
         code=(ROOT/"main/mtg_display.cpp").read_text()
         vertical=code.split("bool presentUpwardFrame(int top)",1)[1].split("struct DirtyRows",1)[0]
-        self.assertIn("upwardBand(end,kRowsPerTransfer,top)",vertical)
-        self.assertIn("end>top",vertical)
-        self.assertIn("presentRows(band.start,band.end)",vertical)
-        self.assertIn("end=band.start",vertical)
+        self.assertEqual(vertical.count("esp_lcd_panel_draw_bitmap("),1)
+        self.assertIn("gNavIncoming",vertical)
+        self.assertEqual(vertical.count("xSemaphoreTake("),1)
+        self.assertNotIn("presentRows(",vertical)
+        self.assertNotIn("for(",vertical)
+        self.assertIn("ioConfig.trans_queue_depth = 2",code)
         self.assertEqual(code.count("if(!presentUpwardFrame(top)) break;"),1)
         self.assertIn("mtg_menu_slide::upwardOverlay(",code)
         self.assertNotIn("mtg_menu_slide::upward(",code)

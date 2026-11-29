@@ -6,9 +6,13 @@ the aperture; the deck name and library index are rendered live.
 ## Navigation
 Swipe upward from the dashboard's lower area to open the menu as a rising
 overlay. The dashboard remains stationary underneath, pixel-for-pixel; the
-menu covers it progressively from the bottom. Only covered LCD rows are
-transferred, bottom first. A single navigation renderer owns the transition.
-No static menu is presented ahead of it. Boot opens the menu directly.
+menu covers it progressively from the bottom. Each animation frame sends
+the covered region as one logical LCD window, using the immutable cached
+menu as the color source. The SPI driver splits that transfer into bounded
+DMA chunks and signals completion at the end. No independent strip redraws
+or static-menu transfer occur during navigation. Queue depth is limited
+to two chunks to bound internal DMA bounce-buffer usage. Boot opens the
+menu directly. The LCD has no established atomic frame-swap guarantee.
 The 180 ms animation uses elapsed time and frame skipping. If the optional
 PSRAM navigation buffers cannot be allocated, the menu opens statically.
 

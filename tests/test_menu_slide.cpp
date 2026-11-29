@@ -24,17 +24,20 @@ int main() {
         for(int y=0;y<4;++y) for(int x=0;x<3;++x)
             assert(screen[y*3+x]==(y<top?dashboard[y*3+x]:menu[(y-top)*3+x]));
     }
-    // No uncovered rows may be transmitted, at any overlay position.
-    for(int top=0;top<=360;++top) {
-        int end=360,count=0;
-        while(end>top) {
-            const auto band=upwardBand(end,32,top);
-            assert(band.end==end && band.start<end && band.start>=top);
-            assert(band.end-band.start<=32);
-            end=band.start;
-            ++count;
-        }
-        assert(end==top && count==(360-top+31)/32);
+    // The logical window can DMA directly from the cached menu's first
+    // 'moved' rows. At every possible position those bytes must exactly
+    // match the composed overlay region; no source offset is required.
+    constexpr int width=360,height=360;
+    static std::array<uint16_t,width*height> under{},over{},frame{};
+    for(int i=0;i<width*height;++i) {
+        under[i]=uint16_t(i*7+123);
+        over[i]=uint16_t(i*13+456);
+    }
+    for(int moved=0;moved<=height;++moved) {
+        const int top=upwardOverlay(frame.data(),under.data(),over.data(),width,height,moved);
+        assert(top==height-moved);
+        assert(std::memcmp(frame.data(),under.data(),std::size_t(top)*width*2)==0);
+        assert(std::memcmp(frame.data()+top*width,over.data(),std::size_t(moved)*width*2)==0);
     }
     assert(offset(kFirstMotionUs,1)<360);
     assert(offset(kFirstMotionUs,1)>0);

@@ -56,12 +56,6 @@ inline int upwardOverlay(uint16_t *dst,const uint16_t *dashboard,
     if(entering) std::memcpy(dst+remaining,menu,entering*sizeof(uint16_t));
     return top;
 }
-// LCD RAM is updated in strips, not atomically. An upward transition
-// must send the entering bottom edge first, not wipe down from the top.
-struct Band { int start,end; };
-constexpr Band upwardBand(int end,int maxRows,int top=0) {
-    return {std::max(top,end-maxRows),end};
-}
 inline int offset(int64_t elapsedUs,int direction) {
     if(elapsedUs>=kDurationUs) return 0;
     if(elapsedUs<=0) return direction*kWidth;
