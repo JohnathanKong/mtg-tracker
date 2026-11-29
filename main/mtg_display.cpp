@@ -67,7 +67,8 @@ extern "C" const uint8_t menuAsset[] asm("_binary_main_menu_bin_start");
 uint16_t *gMenuOldArt=nullptr;
 bool gMenuOldHasArt=false;
 bool gMenuSliding=false;
-int64_t gMenuStartedUs=0;
+constexpr int kMenuSlideFrames=10;
+int gMenuSlideFrame=0;
 MtgGameView gMenuFrom{};
 extern "C" const uint8_t statusPlaqueAsset[] asm("_binary_status_plaques_rgba_start");
 extern "C" const uint8_t playerAsset[] asm("_binary_player_normal_rgba_start");
@@ -957,7 +958,7 @@ void drawMainMenu(const MtgGameView &view,int shift=0) {
         const int sx=x-shift;
         const bool incoming=sx>=0 && sx<360;
         const int ox=x-oldShift;
-        const int sy=std::clamp(y-59+28,0,204);
+        const int sy=std::clamp(y-21,0,204);
         uint16_t art=dark;
         if(incoming && gHasArt) art=gArt[sy*360+sx];
         else if(!incoming && gMenuSliding && gMenuOldHasArt && gMenuOldArt &&
@@ -982,7 +983,7 @@ void drawMainMenu(const MtgGameView &view,int shift=0) {
         // No actionable game button when the library is empty.
         fillRect(78,260,204,26,dark);
         aaText({80,260,200,26},"SYNC FROM DESKTOP",FreeSerif24pt7b,14,kIvory);
-    } else if(!gHasArt && !gMenuSliding)
+    } else if(!gHasArt && (!gMenuSliding || shift==0))
         aaText({72,100,216,30},"SYNC ART",FreeSerif24pt7b,18,kIvory);
 }
 void drawDashboard(const MtgGameView &view) {
@@ -1634,7 +1635,10 @@ void displayTask(void *) {
                 gMenuOldHasArt=gHasArt;
                 if(gHasArt) std::memcpy(gMenuOldArt,gArt,360u*360u*2u);
                 gMenuFrom=previous.game;
-                gMenuStartedUs=esp_timer_get_time();
+                // Preload before beginning the animation. Flash reads and
+                // the first full LCD transfer cannot consume its duration.
+                loadArtFor(snapshot.game);
+                gMenuSlideFrame=0;
                 gMenuSliding=true;
             } else if(!menu || !oldMenu ||
                       previous.game.artworkRevision!=snapshot.game.artworkRevision)
@@ -1724,10 +1728,9 @@ void displayTask(void *) {
                 std::strcmp(previous.game.deckId,snapshot.game.deckId)==0) {
                 drawBottomFingerDrag(snapshot.game,snapshot.game.dragOffsetPx);
             } else if (menu && gMenuSliding) {
-                const float t=std::clamp(float(esp_timer_get_time()-gMenuStartedUs)/240000.0f,0.0f,1.0f);
+                const float t=float(gMenuSlideFrame)/kMenuSlideFrames;
                 const float eased=t*t*(3.0f-2.0f*t);
                 drawMainMenu(snapshot.game,int((1.0f-eased)*360)*(snapshot.game.menuDirection<0?-1:1));
-                if(t>=1.0f) gMenuSliding=false;
             } else if (snapshot.gameMode) {
                 drawDashboard(snapshot.game);
             } else {
@@ -1764,11 +1767,14 @@ void displayTask(void *) {
             hadFrame = true;
         } else if(gMenuSliding && snapshot.gameMode &&
                   snapshot.game.screen==MtgScreen::ChooseDeck) {
-            const float t=std::clamp(float(esp_timer_get_time()-gMenuStartedUs)/240000.0f,0.0f,1.0f);
+            // Advance by actual presented frames. Slow LCD transfers
+            // must never skip directly to the destination artwork.
+            ++gMenuSlideFrame;
+            const float t=float(gMenuSlideFrame)/kMenuSlideFrames;
             const float eased=t*t*(3.0f-2.0f*t);
             drawMainMenu(snapshot.game,int((1.0f-eased)*360)*(snapshot.game.menuDirection<0?-1:1));
             if(!presentRows(54,226)) { ESP_LOGE(kTag,"Menu animation transfer failed"); break; }
-            if(t>=1.0f) gMenuSliding=false;
+            if(gMenuSlideFrame>=kMenuSlideFrames) gMenuSliding=false;
         } else if (gBottomAnimation != BottomAnimation::None || gDamageMotion.active) {
             if (gDamageMotion.active) {
                 drawDamageStrip(snapshot.game);
@@ -1805,7 +1811,7 @@ void displayTask(void *) {
         // Wake during either carousel's brief release animation.
         ulTaskNotifyTake(pdTRUE, gBottomAnimation==BottomAnimation::None &&
                          !gDamageMotion.active && !gMenuSliding ? portMAX_DELAY :
-                         pdMS_TO_TICKS(gDamageMotion.active ? 16 : 27));
+                         pdMS_TO_TICKS((gDamageMotion.active || gMenuSliding) ? 16 : 27));
     }
     gDisplayTask = nullptr;
     vTaskDelete(nullptr);

@@ -2,6 +2,9 @@ from pathlib import Path
 import hashlib
 import unittest
 import zlib
+import tempfile
+import subprocess
+import sys
 ROOT=Path(__file__).resolve().parents[1]
 class MainMenuTests(unittest.TestCase):
     def test_native_art(self):
@@ -12,6 +15,20 @@ class MainMenuTests(unittest.TestCase):
         for i in range(2):
             a=raw[(i*3+2)*n:(i*3+3)*n]
             self.assertEqual(a[120*360+180],0)
+            self.assertEqual(a[40*360+180],255)
+            self.assertEqual(a[275*360+180],255)
+    def test_corrected_aperture(self):
+        with tempfile.TemporaryDirectory() as output:
+            subprocess.check_call([sys.executable,str(ROOT/"tools/gen_main_menu.py"),output])
+            clean=(Path(output)/"main_menu.bin").read_bytes()
+        self.assertEqual(hashlib.sha256(clean).hexdigest(),"dcda8b16d7a1c0a4cddd596b1ec848d5c7da99c3a707d6545ba0334a1770327e")
+        n=360*360
+        original=zlib.decompress((ROOT/"assets/main_menu.bin.zlib").read_bytes())
+        for i in range(2):
+            self.assertEqual(clean[i*3*n:(i*3+2)*n],original[i*3*n:(i*3+2)*n])
+            a=clean[(i*3+2)*n:(i*3+3)*n]
+            self.assertEqual(a[100*360+39],0)
+            self.assertEqual(a[100*360+180],0)
             self.assertEqual(a[40*360+180],255)
             self.assertEqual(a[275*360+180],255)
     def test_menu_isolation(self):
