@@ -262,3 +262,18 @@ at its limits does not affect life. Loading saved games, configuring starting
 values and adding/removing opponents never apply damage again. Custom numeric
 counters remain ordinary Edit Counters choices; custom binary emblems remain
 ordinary Active Effects rows.
+
+### Game session indicators
+The dashboard's original gilded outer rim is tinted red while life is zero
+or less, poison is at least ten, or any individual tracked commander has
+at least 21 damage. Correcting the values restores the gold rim; this is
+an indicator, not a game lock. The top timer displays elapsed active-game
+hours/minutes and refreshes once per minute. It resets on Start New Game,
+pauses outside the game, and resumes from the elapsed seconds stored with
+normal game saves and menu/sync exits. No extra minute-by-minute flash
+writes; abruptly powering off may lose elapsed time since the last save.
+After three minutes without touch or dial activity, the existing PWM
+backlight dims from duty 210 to 53 (approximately 25% of normal duty).
+Input immediately restores brightness and keeps its normal gameplay
+meaning. Background timer/battery updates do not reset inactivity. USB
+sync screens use full brightness. No CPU deep sleep or display-off mode.

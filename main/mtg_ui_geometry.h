@@ -15,6 +15,8 @@ constexpr Rect kMenuStartSaved{74,237,212,36};
 constexpr Rect kMenuCancel{82,275,196,35};
 // Temporary badge in the artwork only, clear of the fixed HUD and SYNC ART.
 constexpr Rect kDelta{135,24,90,30};
+// Tiny elapsed time above the transient change badge.
+constexpr Rect kGameTimer{146,14,68,10};
 // Repurpose the existing CASTS / TAX plaques, without moving their borders.
 constexpr Rect kEffectsPlaque{27,150,110,28};
 constexpr Rect kBatteryPlaque{223,150,111,28};
@@ -92,6 +94,8 @@ constexpr bool safelyInside(const Rect &r,int radius=kInnerSafeRadius) {
            cornerRadiusSquared(r.x,r.y+r.h)<=R &&
            cornerRadiusSquared(r.x+r.w,r.y+r.h)<=R;
 }
+static_assert(safelyInside(kGameTimer),"Timer clips the round screen");
+static_assert(kGameTimer.y+kGameTimer.h<=kDelta.y,"Timer overlaps change badge");
 static_assert(safelyInside(kDelta),"Change badge clips the round screen");
 static_assert(safelyInside(kEffectsPlaque),"Effects plaque clips the round screen");
 static_assert(safelyInside(kBatteryPlaque),"Battery plaque clips the round screen");

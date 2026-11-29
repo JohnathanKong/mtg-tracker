@@ -15,6 +15,7 @@
 #include "mtg_menu_slide.h"
 #include "mtg_sprite_cache.h"
 #include "mtg_protocol.h"
+#include "mtg_session.h"
 #include "panel_init_commands.h"
 #include "fonts/FreeSans9pt7b.h"
 #include "fonts/FreeSans18pt7b.h"
@@ -58,6 +59,7 @@ bool gEditBaseValid = false;
 char gBackdropDeck[mtg_protocol::kMaxTextBytes+1]{};
 uint32_t gBackdropRevision = 0;
 bool gBackdropValid = false;
+bool gBackdropLost=false;
 uint16_t *gDmaStrip = nullptr;  // 360x32 RGB565 in DMA-capable internal RAM
 uint16_t *gArt = nullptr;       // native 360x360 RGB565 user-supplied commander art
 uint8_t *gFontRaw = nullptr;    // unpacked 4-bit AA glyph atlas, PSRAM
@@ -1357,6 +1359,29 @@ void drawBottomDots(const MtgGameView &view) {
                   i==view.page?kGold:color(103,112,103));
     }
 }
+void drawHudChrome(bool lost) {
+    if(!lost) {assetBlit(hudAsset,0,0,360,360);return;}
+    // Change only the color of the original gold rim, preserving the
+    // original antialiasing, shading and geometry.
+    for(int y=0;y<360;++y) for(int x=0;x<360;++x) {
+        const auto *rgba=hudAsset+(size_t(y)*360+x)*4u;
+        if(!rgba[3]) continue;
+        if(mtg_session::rimGold(x,y,rgba[0],rgba[1],rgba[2])) {
+            const auto tint=mtg_session::redGold(rgba[0],rgba[1],rgba[2]);
+            blendInk(x,y,tint.r,tint.g,tint.b,rgba[3]);
+        } else blendInk(x,y,rgba[0],rgba[1],rgba[2],rgba[3]);
+    }
+}
+void drawGameTimer(const MtgGameView &view) {
+    constexpr auto r=mtg_ui::kGameTimer;
+    char time[24];
+    std::snprintf(time,sizeof(time),"%02lu:%02lu",
+        static_cast<unsigned long>(view.elapsedMinutes/60u),
+        static_cast<unsigned long>(view.elapsedMinutes%60u));
+    // A narrow shadow maintains contrast over light artwork.
+    aaText({r.x,r.y+1,r.w,r.h-1},time,FreeSans18pt7b,8,color(12,20,18));
+    aaText({r.x,r.y,r.w,r.h-1},time,FreeSans18pt7b,8,kIvory);
+}
 void drawDashboard(const MtgGameView &view) {
     if(view.screen==MtgScreen::ChooseDeck) {
         drawMainMenu(view);
@@ -1369,13 +1394,13 @@ void drawDashboard(const MtgGameView &view) {
     }
     bool reuse = gBackdrop && gBackdropValid &&
                  std::strcmp(gBackdropDeck, view.deckId) == 0 &&
-                 gBackdropRevision == view.artworkRevision;
+                 gBackdropRevision == view.artworkRevision && gBackdropLost==view.lost;
     if (reuse) {
         std::memcpy(gFrame, gBackdrop, 360u * 360u * 2u);
     } else {
         gEditBaseValid = false;
         drawHeroArt();
-        assetBlit(hudAsset,0,0,360,360);
+        drawHudChrome(view.lost);
         // Retain original borders and replace only baked lettering.
         constexpr auto left=mtg_ui::kEffectsInterior;
         constexpr auto right=mtg_ui::kBatteryInterior;
@@ -1388,6 +1413,7 @@ void drawDashboard(const MtgGameView &view) {
             std::memcpy(gBackdrop, gFrame, 360u * 360u * 2u);
             std::snprintf(gBackdropDeck, sizeof(gBackdropDeck), "%s", view.deckId);
             gBackdropRevision = view.artworkRevision;
+            gBackdropLost=view.lost;
             gBackdropValid = true;
         }
     }
@@ -1399,6 +1425,7 @@ void drawDashboard(const MtgGameView &view) {
         return;
     }
 
+    drawGameTimer(view);
     if (!gHasArt)
         atlasText({88, 55, 184, 21}, "SYNC ART", 0, kMuted);
 
@@ -1902,6 +1929,12 @@ DirtyRows calculateDamage(const PendingStatus &before,
     }
     if (b.screen != MtgScreen::Dashboard)
         return DirtyRows::full();
+    // Changing the ring color must refresh the entire circumference.
+    if(a.lost!=b.lost) return DirtyRows::full();
+    if(a.elapsedMinutes!=b.elapsedMinutes) {
+        constexpr auto r=mtg_ui::kGameTimer;
+        dirty.add(r.y,r.y+r.h);
+    }
 
     bool badgesChanged=a.activeEffects!=b.activeEffects ||
         a.customActiveCount!=b.customActiveCount || a.activeBadgeCount!=b.activeBadgeCount;
@@ -2071,7 +2104,7 @@ bool initDisplayHardware() {
 
     // Light the panel before attempting a frame transfer so the backlight
     // is visible even when the SPI transfer path isn't functioning.
-    setBacklight(210);
+    setBacklight(mtg_session::kBrightDuty);
     ESP_LOGI(kTag, "MTG status LCD hardware initialized");
     return true;
 }
@@ -2087,12 +2120,18 @@ void displayTask(void *) {
     uint32_t drawnGeneration = 0;
     PendingStatus previous{};
     bool hadFrame = false;
+    bool backlightDimmed=false;
     while (true) {
         PendingStatus snapshot;
         taskENTER_CRITICAL(&gStatusLock);
         snapshot = gPending;
         taskEXIT_CRITICAL(&gStatusLock);
 
+        const bool shouldDim=snapshot.gameMode && snapshot.game.dimmed;
+        if(shouldDim!=backlightDimmed) {
+            setBacklight(shouldDim?mtg_session::kDimDuty:mtg_session::kBrightDuty);
+            backlightDimmed=shouldDim;
+        }
         const bool changed = !hadFrame || snapshot.generation != drawnGeneration;
         if(snapshot.gameMode && (!hadFrame ||
             snapshot.game.artworkRevision!=previous.game.artworkRevision)) {
@@ -2326,7 +2365,17 @@ void displayTask(void *) {
                 dirty.count==1 && dirty.ranges[0].start==mtg_ui::kDamageTop &&
                 dirty.ranges[0].end==mtg_ui::kDamageBottom+1 &&
                 gBottomAnimation==BottomAnimation::None && !snapshot.game.dragActive;
-            if (damageOnly) {
+            constexpr auto timer=mtg_ui::kGameTimer;
+            const bool timerOnly=sameDashboard && gBackdrop && gBackdropValid &&
+                dirty.count==1 && dirty.ranges[0].start==timer.y &&
+                dirty.ranges[0].end==timer.y+timer.h &&
+                gBottomAnimation==BottomAnimation::None && !damageMoving;
+            if(timerOnly) {
+                for(int y=timer.y;y<timer.y+timer.h;++y)
+                    std::memcpy(gFrame+size_t(y)*360u+timer.x,
+                        gBackdrop+size_t(y)*360u+timer.x,size_t(timer.w)*2u);
+                drawGameTimer(snapshot.game);
+            } else if (damageOnly) {
                 drawDamageStrip(snapshot.game);
             } else if (snapshot.gameMode &&
                 snapshot.game.screen==MtgScreen::EditCounters &&

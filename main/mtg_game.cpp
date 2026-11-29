@@ -17,6 +17,7 @@
 #include "mtg_protocol.h"
 #include "mtg_emblems.h"
 #include "mtg_damage_life.h"
+#include "mtg_session.h"
 
 #include <algorithm>
 #include <cmath>
@@ -138,6 +139,11 @@ uint32_t gArtworkRevision = 0;
 bool gDirty = false;
 int gActiveDeckIndex = -1; // Separate from picker preview index.
 int64_t gLastChange = 0;
+int64_t gLastInputUs=0,gGameStartedUs=0;
+uint32_t gElapsedBase=0,gElapsedSaved=0;
+uint32_t gameSeconds(int64_t now) {
+    return mtg_session::elapsedSeconds(gElapsedBase,gGameStartedUs,now);
+}
 i2c_master_bus_handle_t gI2c = nullptr;
 i2c_master_dev_handle_t gTouch = nullptr;
 
@@ -436,11 +442,14 @@ void writeState() {
             if(erase!=ESP_OK && erase!=ESP_ERR_NVS_NOT_FOUND) err=erase;
         }
     }
+    const uint32_t elapsed=gameSeconds(esp_timer_get_time());
+    key[0]='m';
+    if(err==ESP_OK) err=nvs_set_u32(handle,key,elapsed);
     if (err == ESP_OK)
         err = nvs_set_str(handle, "active", gDecks[size_t(gActiveDeckIndex)].id.c_str());
     if (err == ESP_OK) err = nvs_commit(handle);
     nvs_close(handle);
-    if (err == ESP_OK) gDirty = false;
+    if (err == ESP_OK) {gDirty=false;gElapsedSaved=elapsed;}
     else {
         ESP_LOGW(kTag, "Save state failed: %s", esp_err_to_name(err));
         // Preserve dirty data but avoid retrying a full/broken NVS every
@@ -450,6 +459,8 @@ void writeState() {
 }
 
 void loadState(const std::string &id) {
+    gElapsedBase=0;
+    gElapsedSaved=0;
     gView.activeEffects=0;
     gActiveEmblems=mtg_emblems::Saved{};
     Saved save;
@@ -483,6 +494,9 @@ void loadState(const std::string &id) {
         if(nvs_get_blob(handle,key,&emblems,&length)==ESP_OK &&
             length==sizeof(emblems) && emblems.valid())
             gActiveEmblems=emblems;
+        key[0]='m';
+        if(nvs_get_u32(handle,key,&gElapsedBase)!=ESP_OK) gElapsedBase=0;
+        gElapsedSaved=gElapsedBase;
         nvs_close(handle);
     }
     if(gActiveDeckIndex>=0 && gActiveDeckIndex<int(gDecks.size())) {
@@ -581,6 +595,11 @@ void publish() {
         gDelta.select(selectedDeltaKey());
         gDelta.expire(esp_timer_get_time());
     }
+    const int64_t now=esp_timer_get_time();
+    gView.dimmed=mtg_session::dimmed(now,gLastInputUs);
+    const bool active=gActiveDeckIndex>=0 && gActiveDeckIndex<int(gDecks.size());
+    gView.elapsedMinutes=active?gameSeconds(now)/60u:0;
+    gView.lost=active && mtg_session::lost(gView.life,gView.poison,gOpponentDamage,gOpponentCount);
     gView.batteryPercent=mtg_battery_status();
     gView.deltaVisible=gDelta.active();
     gView.deltaValue=gDelta.net;
@@ -618,6 +637,8 @@ void previewDeck(int index,int direction=0) {
     publish();
 }
 void openMainMenu() {
+    if(gActiveDeckIndex>=0 && gameSeconds(esp_timer_get_time())!=gElapsedSaved)
+        gDirty=true;
     if(gDirty) writeState();
     if(gDirty) {
         ESP_LOGW(kTag,"Cannot open main menu: current game save failed");
@@ -625,6 +646,7 @@ void openMainMenu() {
         return; // Don't risk discarding a game after a failed save.
     }
     const int index=std::max(0,gActiveDeckIndex);
+    gGameStartedUs=0;
     gActiveDeckIndex=-1;
     gView.dragActive=false;
     gView.damageDragActive=false;
@@ -657,6 +679,7 @@ void selectDeck(int index,bool newGame) {
         std::snprintf(fresh.commander,sizeof(fresh.commander),"%s",deck.commander.c_str());
         fresh.life=startingValue(deck,"life");
         gView=fresh;
+        gElapsedBase=gElapsedSaved=0;
         gActiveEmblems=mtg_emblems::Saved{};
         gOpponentCount=3;
         gOpponentPage=0;
@@ -673,6 +696,7 @@ void selectDeck(int index,bool newGame) {
         gAvailable.clear();
         gAvailableDirty=true;
     } else loadState(deck.id);
+    gGameStartedUs=esp_timer_get_time();
     gView.menuSaved=true;
     gDirty=true;
     gLastChange=esp_timer_get_time();
@@ -698,8 +722,11 @@ bool loadDecksFromFlash() {
     const std::string previousId = gView.deckId;
     ++gArtworkRevision;
     gView.artworkRevision = gArtworkRevision;
+    if(gActiveDeckIndex>=0 && gameSeconds(esp_timer_get_time())!=gElapsedSaved)
+        gDirty=true;
     if (gDirty) writeState();
     if (gDirty) { cJSON_Delete(root); return false; }
+    gGameStartedUs=0;
     gDecks.clear();
     const cJSON *item = nullptr;
     cJSON_ArrayForEach(item, arr) {
@@ -1103,6 +1130,7 @@ void tap(int x, int y) {
 }
 
 void task(void *) {
+    gLastInputUs=esp_timer_get_time();
     if (nvs_flash_init() == ESP_ERR_NVS_NO_FREE_PAGES) {
         ESP_LOGE(kTag, "NVS full; do not erase automatically (saved games)");
     }
@@ -1139,6 +1167,7 @@ void task(void *) {
     int64_t lastBatteryCheckUs=0;
     while (true) {
         if (gReloadPending.exchange(false)) {
+            gLastInputUs=esp_timer_get_time();
             gView.damageDragActive=false;
             gView.damageDragOffsetPx=0;
             draggingDamagePages=false;
@@ -1147,11 +1176,18 @@ void task(void *) {
         int direction = 0;
         // Exactly the same completed-detent queue for deck selection and
         // gameplay counters. No menu-specific settling timer or backlog.
-        while(gRotaryEvents && xQueueReceive(gRotaryEvents,&direction,0)==pdTRUE)
+        while(gRotaryEvents && xQueueReceive(gRotaryEvents,&direction,0)==pdTRUE) {
+            gLastInputUs=esp_timer_get_time();
+            if(gView.dimmed) publish();
             knobStep(direction);
+        }
 
         int x = 0, y = 0;
         const bool currentlyDown = touchPoint(x, y);
+        if(currentlyDown) {
+            gLastInputUs=esp_timer_get_time();
+            if(gView.dimmed) publish();
+        }
         if (currentlyDown && !down) {
             touchStarted = esp_timer_get_time();
             startX = x; startY = y;
@@ -1425,7 +1461,10 @@ void task(void *) {
         const int64_t batteryNow=esp_timer_get_time();
         if(batteryNow-lastBatteryCheckUs>=1000000) {
             lastBatteryCheckUs=batteryNow;
-            if(!gDecks.empty() && gView.batteryPercent!=mtg_battery_status())
+            const bool active=gActiveDeckIndex>=0 && gActiveDeckIndex<int(gDecks.size());
+            if(gView.dimmed!=mtg_session::dimmed(batteryNow,gLastInputUs) ||
+               (active && gView.elapsedMinutes!=gameSeconds(batteryNow)/60u) ||
+               (!gDecks.empty() && gView.batteryPercent!=mtg_battery_status()))
                 publish();
         }
         if (gDirty && esp_timer_get_time() - gLastChange >= 1500000)

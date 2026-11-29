@@ -51,6 +51,8 @@ struct MtgGameView {
     int customActiveCount=0,activeBadgeCount=0;
     MtgEffectRow effectRows[mtg_emblems::kVisibleRows]{};
     MtgEffectBadge activeBadges[3]{};
+    bool lost=false,dimmed=false;
+    uint32_t elapsedMinutes=0;
     int batteryPercent = -1;   // Estimated percent, -1 unknown, -2 USB supply.
     int deckIndex = 0, deckCount = 0;
     bool menuSaved=false;
