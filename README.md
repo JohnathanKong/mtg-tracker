@@ -226,3 +226,25 @@ three consecutive invalid measurements restore the unknown indication.
 A new battery session after USB is estimated afresh. This is a stable
 voltage estimate, not a calibrated fuel gauge: the 4.2 V full-charge
 endpoint is unchanged pending actual measurements from the user's device.
+
+### Custom counter icons and binary emblems
+The desktop imports straight 24×24 RGBA8888 icon bytes via
+`MTG1 CAPS ICON` and `MTG1 ICON <CRC32> 2304 <CRC32>` (existing
+CHUNK/COMMIT acknowledgments). Files are content-addressed, verified and
+stored before deck metadata references them by `iconRef`. Legacy ART
+and library handshakes remain unchanged; old custom counters without
+an icon retain their built-in generic symbol. A bounded PSRAM cache
+supports the existing counter and editor sprite renderers.
+
+Tap the left status plaque to open Active Effects. The first page has the
+three original built-in effects; custom emblems occupy further pages
+(three per page, arrows or horizontal swipe). Tap rows to toggle, Done to
+return. The narrow plaque shows up to three active symbols; with more
+than three, it shows two symbols and +N for the remaining active effects.
+Custom emblems take priority in this compact display. All active states
+are available in the panel. State is stored by stable emblem ID hash in a
+separate NVS record, restored on resume and cleared on Start New Game.
+Removing an emblem from a synced deck drops its saved active state.
+No changes to approved menu/dashboard assets, counter geometry or
+existing carousel/navigation animation. Icon files share the existing
+SPIFFS storage budget and unused content-addressed files are retained.

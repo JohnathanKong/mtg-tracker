@@ -11,6 +11,7 @@
 namespace mtg_protocol {
 
 constexpr std::size_t kArtworkBytes = 360u * 360u * 2u;
+constexpr std::size_t kIconBytes = 24u * 24u * 4u;
 
 enum class ArtworkHeaderResult { Ok, Invalid, WrongSize };
 
@@ -41,11 +42,14 @@ inline bool readHex8(const char *&cursor, std::uint32_t &value) {
 
 // Header: MTG1 ART <8-hex deck ID> <decimal byte size> <8-hex CRC32>
 // Consume every byte, with no sscanf scanset or platform-specific conversions.
-inline ArtworkHeaderResult parseArtworkHeader(const char *command, ArtworkHeader &out) {
-    if (!command || std::strncmp(command, "MTG1 ART ", 9) != 0)
+inline ArtworkHeaderResult parseImageHeader(const char *command, ArtworkHeader &out,
+                                            bool icon) {
+    const char *prefix=icon?"MTG1 ICON ":"MTG1 ART ";
+    const std::size_t prefixLength=std::strlen(prefix);
+    if (!command || std::strncmp(command,prefix,prefixLength) != 0)
         return ArtworkHeaderResult::Invalid;
 
-    const char *cursor = command + 9;
+    const char *cursor = command + prefixLength;
     std::uint32_t id = 0;
     if (!readHex8(cursor, id) || *cursor++ != ' ')
         return ArtworkHeaderResult::Invalid;
@@ -68,8 +72,28 @@ inline ArtworkHeaderResult parseArtworkHeader(const char *command, ArtworkHeader
     std::snprintf(out.id, sizeof(out.id), "%08lX", static_cast<unsigned long>(id));
     out.bytes = bytes;
     out.crc = crc;
-    return bytes == kArtworkBytes ? ArtworkHeaderResult::Ok
+    if(icon && (id==0 || id!=crc)) return ArtworkHeaderResult::Invalid;
+    return bytes == (icon?kIconBytes:kArtworkBytes) ? ArtworkHeaderResult::Ok
                                   : ArtworkHeaderResult::WrongSize;
+}
+inline ArtworkHeaderResult parseArtworkHeader(const char *command,ArtworkHeader &out) {
+    return parseImageHeader(command,out,false);
+}
+inline ArtworkHeaderResult parseIconHeader(const char *command,ArtworkHeader &out) {
+    return parseImageHeader(command,out,true);
+}
+// A nonzero eight-digit uppercase CRC identifies the exact RGBA contents.
+inline uint32_t iconReference(const char *s) {
+    if(!s) return 0;
+    const char *cursor=s;
+    uint32_t value=0;
+    if(!readHex8(cursor,value) || *cursor!='\0') return 0;
+    for(const char *p=s;*p;++p)
+        if(*p>='a' && *p<='f') return 0;
+    return value;
+}
+inline void iconPath(char (&path)[40],uint32_t ref) {
+    std::snprintf(path,sizeof(path),"/mtg/i%08lX.rgba",static_cast<unsigned long>(ref));
 }
 
 } // namespace mtg_protocol

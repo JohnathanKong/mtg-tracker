@@ -14,11 +14,23 @@ struct MtgTile {
     uint8_t accent = 0;
     mtg_icons::Icon icon = mtg_icons::Icon::Custom;
     bool selected = false;
+    uint32_t customIcon = 0;
 };
 struct MtgMenuChoice {
     char label[36]{};
     mtg_icons::Icon icon = mtg_icons::Icon::Custom;
     bool checked = false;
+    uint32_t customIcon = 0;
+};
+struct MtgEffectRow {
+    char label[36]{};
+    uint32_t customIcon=0;
+    int builtin=-1;
+    bool active=false;
+};
+struct MtgEffectBadge {
+    uint32_t customIcon=0;
+    int builtin=-1;
 };
 
 struct MtgDeckPreview {
@@ -33,6 +45,10 @@ struct MtgGameView {
     bool deltaVisible = false;
     int deltaValue = 0;
     uint8_t activeEffects = 0; // Monarch, City's Blessing, unlimited hand size.
+    int effectPage=0,effectPageCount=1,effectRowCount=0;
+    int customActiveCount=0,activeBadgeCount=0;
+    MtgEffectRow effectRows[3]{};
+    MtgEffectBadge activeBadges[3]{};
     int batteryPercent = -1;   // Estimated percent, -1 unknown, -2 USB supply.
     int deckIndex = 0, deckCount = 0;
     bool menuSaved=false;

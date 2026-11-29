@@ -14,6 +14,8 @@
 #include "mtg_delta.h"
 #include "mtg_battery.h"
 #include "mtg_tracker_order.h"
+#include "mtg_protocol.h"
+#include "mtg_emblems.h"
 
 #include <algorithm>
 #include <cmath>
@@ -43,10 +45,10 @@ constexpr gpio_num_t kClockwise = GPIO_NUM_8;
 constexpr gpio_num_t kCounterclockwise = GPIO_NUM_7;
 constexpr char kDeckJson[] = "/mtg/decks.json";
 
-struct CounterDef { std::string id, label; };
+struct CounterDef { std::string id, label; uint32_t icon=0; };
 struct DeckMeta {
     std::string id, name, commander;
-    std::vector<CounterDef> defaults, custom;
+    std::vector<CounterDef> defaults, custom, emblems;
     std::vector<std::pair<std::string,int>> startingValues;
 };
 struct ActiveCounter {
@@ -124,6 +126,7 @@ struct SavedOpponentDamage {
     int32_t values[kMaxOpponents]{};
 };
 MtgGameView gView;
+mtg_emblems::Saved gActiveEmblems;
 mtg_delta::Burst gDelta;
 portMUX_TYPE gViewLock = portMUX_INITIALIZER_UNLOCKED;
 QueueHandle_t gRotaryEvents = nullptr;
@@ -193,6 +196,49 @@ void refreshAvailable() {
     for (const auto &hidden : gHiddenTrackers) append(hidden.id, hidden.label);
 }
 
+uint32_t customIconFor(const std::string &id) {
+    if(gActiveDeckIndex>=0 && gActiveDeckIndex<int(gDecks.size()))
+        for(const auto &def:gDecks[size_t(gActiveDeckIndex)].custom)
+            if(def.id==id) return def.icon;
+    return 0;
+}
+void refreshEffectView() {
+    gView.effectRowCount=0;
+    gView.customActiveCount=0;
+    gView.activeBadgeCount=0;
+    for(auto &row:gView.effectRows) row=MtgEffectRow{};
+    for(auto &badge:gView.activeBadges) badge=MtgEffectBadge{};
+    if(gActiveDeckIndex<0 || gActiveDeckIndex>=int(gDecks.size())) return;
+    const auto &emblems=gDecks[size_t(gActiveDeckIndex)].emblems;
+    gView.effectPageCount=mtg_emblems::pages(int(emblems.size()));
+    gView.effectPage=std::clamp(gView.effectPage,0,gView.effectPageCount-1);
+    auto badge=[&](uint32_t icon,int builtin) {
+        if(gView.activeBadgeCount<3)
+            gView.activeBadges[gView.activeBadgeCount]={icon,builtin};
+        ++gView.activeBadgeCount;
+    };
+    // Custom icons have priority when the narrow plaque has overflow.
+    for(const auto &e:emblems) if(gActiveEmblems.contains(crcId(e.id))) {
+        ++gView.customActiveCount;
+        badge(e.icon,-1);
+    }
+    for(int i:{1,2,0}) if(gView.activeEffects&(1u<<i)) badge(0,i);
+    if(gView.screen!=MtgScreen::StatusPanel) return;
+    static const char *labels[]={"Monarch","City's Blessing","Unlimited Hand Size"};
+    for(int slot=0;slot<3;++slot) {
+        const int i=gView.effectPage*3+slot;
+        if(i>=3+int(emblems.size())) break;
+        auto &row=gView.effectRows[gView.effectRowCount++];
+        if(i<3) {
+            row.builtin=i;row.active=(gView.activeEffects&(1u<<i))!=0;
+            std::snprintf(row.label,sizeof(row.label),"%s",labels[i]);
+        } else {
+            const auto &e=emblems[size_t(i-3)];
+            row.customIcon=e.icon;row.active=gActiveEmblems.contains(crcId(e.id));
+            std::snprintf(row.label,sizeof(row.label),"%s",e.label.c_str());
+        }
+    }
+}
 void refreshCounterView() {
     gView.pageCount = std::max(1, int((gTrackers.size() + 1) / 2));
     gView.page = std::clamp(gView.page, 0, gView.pageCount - 1);
@@ -205,6 +251,7 @@ void refreshCounterView() {
         std::snprintf(tile.label, sizeof(tile.label), "%s", entry.label.c_str());
         tile.value = entry.value;
         tile.icon = mtg_icons::fromId(entry.id);
+        tile.customIcon=customIconFor(entry.id);
         tile.selected = gView.selected == MtgCounter::Dynamic && gActiveTracker == pos;
         if (entry.id == "commander_deaths") tile.accent = 0;
         else if (entry.id == "commander_damage") tile.accent = 1;
@@ -257,6 +304,7 @@ void refreshCounterView() {
                 std::snprintf(tile.label, sizeof(tile.label), "%s", entry.label.c_str());
                 tile.value = entry.value;
                 tile.icon = mtg_icons::fromId(entry.id);
+        tile.customIcon=customIconFor(entry.id);
                 tile.selected = false;
                 if (entry.id == "commander_deaths") tile.accent = 0;
                 else if (entry.id == "commander_damage") tile.accent = 1;
@@ -290,6 +338,7 @@ void refreshCounterView() {
         std::snprintf(choice.label,sizeof(choice.label),"%s",
                       definition.label.c_str());
         choice.icon = mtg_icons::fromId(definition.id);
+        choice.customIcon=customIconFor(definition.id);
         choice.checked = alreadyActive(definition.id);
     }
 }
@@ -376,6 +425,16 @@ void writeState() {
         err = nvs_set_blob(handle, key, &opponents, sizeof(opponents));
     key[0]='b';
     if (err == ESP_OK) err=nvs_set_u8(handle,key,gView.activeEffects);
+    key[0]='e';
+    if(err==ESP_OK) {
+        if(gActiveEmblems.count)
+            err=nvs_set_blob(handle,key,&gActiveEmblems,sizeof(gActiveEmblems));
+        else {
+            // Do not consume NVS capacity on decks without active emblems.
+            const auto erase=nvs_erase_key(handle,key);
+            if(erase!=ESP_OK && erase!=ESP_ERR_NVS_NOT_FOUND) err=erase;
+        }
+    }
     if (err == ESP_OK)
         err = nvs_set_str(handle, "active", gDecks[size_t(gActiveDeckIndex)].id.c_str());
     if (err == ESP_OK) err = nvs_commit(handle);
@@ -386,6 +445,7 @@ void writeState() {
 
 void loadState(const std::string &id) {
     gView.activeEffects=0;
+    gActiveEmblems=mtg_emblems::Saved{};
     Saved save;
     StoredCounters extras;
     bool hasExtras = false;
@@ -411,7 +471,20 @@ void loadState(const std::string &id) {
         key[0]='b';
         uint8_t effects=0;
         if (nvs_get_u8(handle,key,&effects)==ESP_OK) gView.activeEffects=effects&7u;
+        key[0]='e';
+        mtg_emblems::Saved emblems;
+        length=sizeof(emblems);
+        if(nvs_get_blob(handle,key,&emblems,&length)==ESP_OK &&
+            length==sizeof(emblems) && emblems.valid())
+            gActiveEmblems=emblems;
         nvs_close(handle);
+    }
+    if(gActiveDeckIndex>=0 && gActiveDeckIndex<int(gDecks.size())) {
+        const auto &defs=gDecks[size_t(gActiveDeckIndex)].emblems;
+        gActiveEmblems.retain([&](uint32_t hash) {
+            return std::any_of(defs.begin(),defs.end(),[&](const CounterDef &e){
+                return crcId(e.id)==hash;});
+        });
     }
     gView.life = save.life; gView.poison = save.poison; gView.rad = save.rad;
     gView.damage = save.damage; gView.casts = save.casts; gView.deaths = save.deaths;
@@ -506,6 +579,7 @@ void publish() {
     gView.deltaVisible=gDelta.active();
     gView.deltaValue=gDelta.net;
     refreshCounterView();
+    refreshEffectView();
     MtgGameView snapshot = gView;
     taskENTER_CRITICAL(&gViewLock);
     gView = snapshot;
@@ -579,6 +653,7 @@ void selectDeck(int index,bool newGame) {
         std::snprintf(fresh.commander,sizeof(fresh.commander),"%s",deck.commander.c_str());
         fresh.life=startingValue(deck,"life");
         gView=fresh;
+        gActiveEmblems=mtg_emblems::Saved{};
         gOpponentCount=3;
         gOpponentPage=0;
         gOpponentSelected=-1;
@@ -634,13 +709,23 @@ bool loadDecksFromFlash() {
         d.commander = cJSON_IsString(commander) ? commander->valuestring : "";
         const cJSON *custom = cJSON_GetObjectItemCaseSensitive(item, "customTrackers");
         const cJSON *entry = nullptr;
-        cJSON_ArrayForEach(entry, custom) {
-            const cJSON *cid = cJSON_GetObjectItemCaseSensitive(entry, "id");
-            const cJSON *label = cJSON_GetObjectItemCaseSensitive(entry, "label");
-            if (cJSON_IsString(cid) && cJSON_IsString(label) &&
-                !isRetiredTracker(cid->valuestring))
-                d.custom.push_back({cid->valuestring, label->valuestring});
-        }
+        auto definitions=[&](const cJSON *list,std::vector<CounterDef> &out,bool required) {
+            const cJSON *def=nullptr;
+            if(cJSON_IsArray(list)) cJSON_ArrayForEach(def,list) {
+                const cJSON *cid=cJSON_GetObjectItemCaseSensitive(def,"id");
+                const cJSON *label=cJSON_GetObjectItemCaseSensitive(def,"label");
+                const cJSON *icon=cJSON_GetObjectItemCaseSensitive(def,"iconRef");
+                const uint32_t ref=cJSON_IsString(icon)?mtg_protocol::iconReference(icon->valuestring):0;
+                if(!cJSON_IsString(cid) || !cJSON_IsString(label) ||
+                    isRetiredTracker(cid->valuestring) || (required && !ref)) continue;
+                if(std::any_of(out.begin(),out.end(),[&](const CounterDef &e){
+                    return e.id==cid->valuestring;})) continue;
+                if(out.size()>=100) break;
+                out.push_back({cid->valuestring,label->valuestring,ref});
+            }
+        };
+        definitions(custom,d.custom,false);
+        definitions(cJSON_GetObjectItemCaseSensitive(item,"customEmblems"),d.emblems,true);
         const cJSON *trackers = cJSON_GetObjectItemCaseSensitive(item, "trackers");
         cJSON_ArrayForEach(entry, trackers) {
             if (!cJSON_IsString(entry)) continue;
@@ -863,8 +948,28 @@ void tap(int x, int y) {
             publish();
             return;
         }
-        for (int i=0;i<3;++i) if(mtg_ui::contains(mtg_ui::kEffectRows[i],x,y)) {
-            gView.activeEffects^=uint8_t(1u<<i);
+        if(gView.effectPageCount>1) {
+            const int step=mtg_ui::contains(mtg_ui::kEffectPrevious,x,y)?-1:
+                mtg_ui::contains(mtg_ui::kEffectNext,x,y)?1:0;
+            if(step) {
+                gView.effectPage=std::clamp(gView.effectPage+step,0,gView.effectPageCount-1);
+                publish();return;
+            }
+        }
+        for (int slot=0;slot<gView.effectRowCount;++slot) if(mtg_ui::contains(mtg_ui::kEffectRows[slot],x,y)) {
+            const int i=gView.effectPage*3+slot;
+            if(i<3) gView.activeEffects^=uint8_t(1u<<i);
+            else if(gActiveDeckIndex>=0 && gActiveDeckIndex<int(gDecks.size())) {
+                const auto &emblems=gDecks[size_t(gActiveDeckIndex)].emblems;
+                if(i-3>=int(emblems.size())) return;
+                // Purge removed definitions before toggling; reordering and
+                // renaming do not affect an existing emblem's saved identity.
+                gActiveEmblems.retain([&](uint32_t hash) {
+                    return std::any_of(emblems.begin(),emblems.end(),[&](const CounterDef &e){
+                        return crcId(e.id)==hash;});
+                });
+                gActiveEmblems.toggle(crcId(emblems[size_t(i-3)].id));
+            }
             gDirty=true;
             gLastChange=esp_timer_get_time();
             publish();
@@ -949,6 +1054,7 @@ void tap(int x, int y) {
 
     if (mtg_ui::contains(mtg_ui::kEffectsPlaque,x,y)) {
         gView.screen=MtgScreen::StatusPanel;
+        gView.effectPage=0;
         publish();
         return;
     }
@@ -1175,6 +1281,17 @@ void task(void *) {
                     const int deckDirection=mtg_ui::menuSwipeDirection(dx,dy);
                     if(deckDirection) knobStep(deckDirection);
                     else if(mtg_ui::menuTapGesture(dx,dy,touchMaxX,touchMaxY))
+                        tap(startX,startY);
+                }
+            } else if(touchStartScreen==MtgScreen::StatusPanel ||
+                      gView.screen==MtgScreen::StatusPanel) {
+                if(touchStartScreen==MtgScreen::StatusPanel &&
+                   gView.screen==MtgScreen::StatusPanel) {
+                    const int step=mtg_ui::menuSwipeDirection(dx,dy);
+                    if(step && gView.effectPageCount>1) {
+                        gView.effectPage=std::clamp(gView.effectPage+step,0,gView.effectPageCount-1);
+                        publish();
+                    } else if(mtg_ui::menuTapGesture(dx,dy,touchMaxX,touchMaxY))
                         tap(startX,startY);
                 }
             } else if (gView.screen==MtgScreen::Dashboard &&

@@ -37,5 +37,16 @@ int main() {
     for (const char *line : bad)
         assert(mtg_protocol::parseArtworkHeader(line, header) == ArtworkHeaderResult::Invalid);
 
-    std::cout << "Artwork header parser: all tests passed\n";
+    assert(mtg_protocol::parseIconHeader("MTG1 ICON A1B2C3D4 2304 A1B2C3D4",header)==ArtworkHeaderResult::Ok);
+    assert(header.bytes==2304 && header.crc==0xA1B2C3D4u);
+    assert(mtg_protocol::parseIconHeader("MTG1 ICON A1B2C3D4 2303 A1B2C3D4",header)==ArtworkHeaderResult::WrongSize);
+    assert(mtg_protocol::parseIconHeader("MTG1 ICON A1B2C3D4 2304 00000001",header)==ArtworkHeaderResult::Invalid);
+    assert(mtg_protocol::parseIconHeader("MTG1 ICON 00000000 2304 00000000",header)==ArtworkHeaderResult::Invalid);
+    assert(mtg_protocol::iconReference("A1B2C3D4")==0xA1B2C3D4u);
+    assert(mtg_protocol::iconReference("A1B2C3D4X")==0);
+    assert(mtg_protocol::iconReference("a1b2c3d4")==0);
+    assert(mtg_protocol::iconReference("A1")==0);
+    char path[40];mtg_protocol::iconPath(path,0xA1B2C3D4u);
+    assert(std::strcmp(path,"/mtg/iA1B2C3D4.rgba")==0);
+    std::cout << "Artwork and icon header parser: all tests passed\n";
 }

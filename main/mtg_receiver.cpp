@@ -39,7 +39,7 @@ constexpr char kLive[] = "/mtg/decks.json";
 constexpr char kTemp[] = "/mtg/decks.tmp";
 constexpr char kBackup[] = "/mtg/decks.bak";
 constexpr size_t kArtworkBytes = mtg_protocol::kArtworkBytes;
-enum class TransferKind { None, Library, Artwork };
+enum class TransferKind { None, Library, Artwork, Icon };
 TransferKind transferKind = TransferKind::None;
 char artId[9] = {};
 char artStaging[40] = {};
@@ -98,7 +98,7 @@ void abortTransfer() {
         staging = nullptr;
     }
     if (storageReady) {
-        if (transferKind == TransferKind::Artwork && artStaging[0])
+        if ((transferKind == TransferKind::Artwork || transferKind == TransferKind::Icon) && artStaging[0])
             std::remove(artStaging);
         else
             std::remove(kTemp);
@@ -117,6 +117,21 @@ bool validText(const cJSON *value, bool allowEmpty = false) {
     if (!cJSON_IsString(value) || !value->valuestring) return false;
     size_t length = std::strlen(value->valuestring);
     return length <= 128 && (allowEmpty || length > 0);
+}
+
+bool validIcon(const cJSON *entry,bool required) {
+    const cJSON *icon=cJSON_GetObjectItemCaseSensitive(entry,"iconRef");
+    if(!icon) return !required;
+    if(!cJSON_IsString(icon)) return false;
+    const auto ref=mtg_protocol::iconReference(icon->valuestring);
+    if(!ref) return false;
+    char path[40];mtg_protocol::iconPath(path,ref);
+    FILE *file=std::fopen(path,"rb");
+    if(!file) return false;
+    const bool valid=std::fseek(file,0,SEEK_END)==0 &&
+        std::ftell(file)==long(mtg_protocol::kIconBytes);
+    std::fclose(file);
+    return valid;
 }
 
 bool validateDocument(const char *content, size_t size, int &deckCount) {
@@ -175,11 +190,23 @@ bool validateDocument(const char *content, size_t size, int &deckCount) {
             cJSON_ArrayForEach(entry, custom) {
                 if (!cJSON_IsObject(entry) ||
                     !validText(cJSON_GetObjectItemCaseSensitive(entry, "id")) ||
-                    !validText(cJSON_GetObjectItemCaseSensitive(entry, "label"))) {
+                    !validText(cJSON_GetObjectItemCaseSensitive(entry, "label")) ||
+                    !validIcon(entry,false)) {
                     valid = false; break;
                 }
             }
             if (!valid) break;
+            const cJSON *emblems=cJSON_GetObjectItemCaseSensitive(deck,"customEmblems");
+            if(emblems && (!cJSON_IsArray(emblems) || cJSON_GetArraySize(emblems)>100)) {
+                valid=false;break;
+            }
+            if(emblems) cJSON_ArrayForEach(entry,emblems) {
+                if(!cJSON_IsObject(entry) ||
+                   !validText(cJSON_GetObjectItemCaseSensitive(entry,"id")) ||
+                   !validText(cJSON_GetObjectItemCaseSensitive(entry,"label")) ||
+                   !validIcon(entry,true)) {valid=false;break;}
+            }
+            if(!valid) break;
         }
     }
 
@@ -235,13 +262,49 @@ void commitTransfer() {
         abortTransfer(); return;
     }
 
-    if (transferKind == TransferKind::Artwork) {
-        if (expectedBytes != kArtworkBytes) {
+    if (transferKind == TransferKind::Artwork || transferKind == TransferKind::Icon) {
+        const bool icon=transferKind==TransferKind::Icon;
+        if (expectedBytes != (icon?mtg_protocol::kIconBytes:kArtworkBytes)) {
             replyError("ART_SIZE");
             abortTransfer();
             return;
         }
         const bool previous = exists(artTarget);
+        if(icon && previous) {
+            // The filename is content-addressed. Never overwrite a valid
+            // icon referenced by another deck with different pixel bytes.
+            FILE *old=std::fopen(artTarget,"rb");
+            FILE *incoming=std::fopen(artStaging,"rb");
+            uint8_t a[128],b[128];
+            bool identical=old && incoming;
+            uint32_t oldCrc=0xFFFFFFFFu;
+            size_t oldSize=0;
+            if(old && incoming) {
+                size_t n=0;
+                while((n=std::fread(a,1,sizeof(a),old))>0) {
+                    oldSize+=n;oldCrc=accumulateCrc(oldCrc,a,n);
+                    const size_t m=std::fread(b,1,n,incoming);
+                    if(m!=n || std::memcmp(a,b,n)!=0) identical=false;
+                }
+                if(std::fgetc(incoming)!=EOF) identical=false;
+            }
+            if(old) std::fclose(old);
+            if(incoming) std::fclose(incoming);
+            const bool oldValid=oldSize==mtg_protocol::kIconBytes &&
+                (oldCrc^0xFFFFFFFFu)==checksum;
+            if(oldValid) {
+                if(!identical) {replyError("ICON_COLLISION");abortTransfer();return;}
+                std::remove(artStaging);
+                char result[100];
+                std::snprintf(result,sizeof(result),"MTG1 ICON STORED %s %08lX",
+                    artId,static_cast<unsigned long>(checksum));
+                reply(result);
+                transferKind=TransferKind::None;
+                receiving=false;
+                expectedBytes=receivedBytes=chunkRemaining=0;
+                return;
+            }
+        }
         std::remove(artBackup);
         if (previous && std::rename(artTarget, artBackup) != 0) {
             replyError("ART_BACKUP");
@@ -252,14 +315,16 @@ void commitTransfer() {
             replyError("ART_SAVE");
             abortTransfer(); return;
         }
+        if(icon) std::remove(artBackup);
         char result[100];
-        std::snprintf(result, sizeof(result), "MTG1 ART STORED %s %08lX",
-                      artId, static_cast<unsigned long>(checksum));
+        std::snprintf(result, sizeof(result), "MTG1 %s STORED %s %08lX",
+                      icon?"ICON":"ART",artId, static_cast<unsigned long>(checksum));
         reply(result);
         transferKind = TransferKind::None;
         receiving = false;
         expectedBytes = receivedBytes = chunkRemaining = 0;
-        mtg_game_reload_decks();
+        // Icons are staged before metadata; do not reload a deck for each.
+        if(!icon) mtg_game_reload_decks();
         return;
     }
 
@@ -342,6 +407,11 @@ void processLine(const char *command) {
         reply("MTG1 CAPS ART RGB565 360 360 1024");
         return;
     }
+    if (std::strcmp(command,"MTG1 CAPS ICON")==0) {
+        if(receiving) {replyError("BUSY");return;}
+        reply("MTG1 CAPS ICON RGBA8888 24 24 1024");
+        return;
+    }
     if (std::strcmp(command,"MTG1 CAPS TIME")==0) {
         if (receiving) { replyError("BUSY"); return; }
         reply("MTG1 CAPS TIME");
@@ -369,11 +439,14 @@ void processLine(const char *command) {
         return;
     }
 
-    if (std::strncmp(command, "MTG1 ART ", 9) == 0) {
+    if (std::strncmp(command, "MTG1 ART ", 9) == 0 ||
+        std::strncmp(command, "MTG1 ICON ", 10) == 0) {
+        const bool icon=std::strncmp(command,"MTG1 ICON ",10)==0;
         if (!storageReady) { replyError("STORAGE"); return; }
         if (receiving) { replyError("BUSY"); return; }
         mtg_protocol::ArtworkHeader header;
-        const auto parsed = mtg_protocol::parseArtworkHeader(command, header);
+        const auto parsed = icon?mtg_protocol::parseIconHeader(command,header):
+            mtg_protocol::parseArtworkHeader(command, header);
         if (parsed == mtg_protocol::ArtworkHeaderResult::Invalid) {
             replyError("ART_HEADER"); return;
         }
@@ -384,10 +457,10 @@ void processLine(const char *command) {
             replyError("ART_SIZE"); return;
         }
         std::snprintf(artId, sizeof(artId), "%s", header.id);
-        std::snprintf(artStaging, sizeof(artStaging), "/mtg/a%s.tmp", artId);
-        std::snprintf(artTarget, sizeof(artTarget), "/mtg/a%s.rgb", artId);
-        std::snprintf(artBackup, sizeof(artBackup), "/mtg/a%s.bak", artId);
-        transferKind = TransferKind::Artwork;
+        std::snprintf(artStaging, sizeof(artStaging), "/mtg/%c%s.tmp",icon?'i':'a',artId);
+        std::snprintf(artTarget, sizeof(artTarget), "/mtg/%c%s.%s",icon?'i':'a',artId,icon?"rgba":"rgb");
+        std::snprintf(artBackup, sizeof(artBackup), "/mtg/%c%s.bak",icon?'i':'a',artId);
+        transferKind = icon?TransferKind::Icon:TransferKind::Artwork;
         expectedBytes = header.bytes;
         receivedBytes = chunkRemaining = 0;
         expectedCrc = header.crc;

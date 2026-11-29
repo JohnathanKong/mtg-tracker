@@ -14,6 +14,7 @@
 #include "mtg_scroll.h"
 #include "mtg_menu_slide.h"
 #include "mtg_sprite_cache.h"
+#include "mtg_protocol.h"
 #include "panel_init_commands.h"
 #include "fonts/FreeSans9pt7b.h"
 #include "fonts/FreeSans18pt7b.h"
@@ -351,6 +352,7 @@ struct SpriteKey {
     int kind=0,value=0,variant=0;
     bool selected=false;
     const char *label="";
+    uint32_t customIcon=0;
 };
 struct CachedSprite {
     mtg_sprite_cache::Pixel *pixels=nullptr;
@@ -358,7 +360,7 @@ struct CachedSprite {
     int kind=0,value=0,variant=0,w=0,h=0;
     bool selected=false,valid=false;
     char label[36]{};
-    uint32_t used=0;
+    uint32_t used=0,customIcon=0;
 };
 CachedSprite gCounterSprites[4],gDamageSprites[6],gEditorSprites[8];
 uint32_t gSpriteUse=0;
@@ -370,6 +372,7 @@ bool drawCachedSprite(CachedSprite (&pool)[N],SpriteKey key,int baseX,int baseY,
     for(auto &s:pool) {
         if(s.valid && s.kind==key.kind && s.value==key.value &&
             s.variant==key.variant && s.selected==key.selected &&
+            s.customIcon==key.customIcon &&
             s.w==w && s.h==h && std::strcmp(s.label,key.label)==0) {
             entry=&s;hit=true;break;
         }
@@ -402,6 +405,7 @@ bool drawCachedSprite(CachedSprite (&pool)[N],SpriteKey key,int baseX,int baseY,
             entry->opaque[i]=color(px.r,px.g,px.b);
         }
         entry->kind=key.kind;entry->value=key.value;entry->variant=key.variant;
+        entry->customIcon=key.customIcon;
         entry->selected=key.selected;entry->w=w;entry->h=h;
         std::snprintf(entry->label,sizeof(entry->label),"%s",key.label);
         entry->valid=true;
@@ -783,7 +787,61 @@ void softDisc(float cx, float cy, float radius,
         }
 }
 // Exact-size antialiased icon, with the approved color unchanged on selection.
-void drawTrackerIcon(int x,int y,mtg_icons::Icon icon) {
+// Uploaded icons are immutable, content-addressed RGBA files. A bounded
+// display-task cache keeps SPIFFS reads out of normal carousel frames.
+struct UploadedIcon {
+    uint32_t ref=0,used=0;
+    uint8_t *pixels=nullptr;
+    bool valid=false;
+};
+UploadedIcon gUploadedIcons[8]{};
+uint32_t gUploadedUse=0;
+const uint8_t *uploadedPixels(uint32_t ref) {
+    if(!ref) return nullptr;
+    UploadedIcon *slot=&gUploadedIcons[0];
+    for(auto &e:gUploadedIcons) {
+        if(e.ref==ref) {e.used=++gUploadedUse;return e.valid?e.pixels:nullptr;}
+        if(!e.ref || (slot->ref && e.used<slot->used)) slot=&e;
+    }
+    slot->ref=ref;slot->used=++gUploadedUse;slot->valid=false;
+    if(!slot->pixels) slot->pixels=static_cast<uint8_t *>(
+        heap_caps_malloc(mtg_protocol::kIconBytes,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
+    if(!slot->pixels) return nullptr;
+    char path[40];mtg_protocol::iconPath(path,ref);
+    FILE *file=std::fopen(path,"rb");
+    if(!file) return nullptr;
+    const bool complete=std::fread(slot->pixels,1,mtg_protocol::kIconBytes,file)==mtg_protocol::kIconBytes &&
+        std::fgetc(file)==EOF;
+    std::fclose(file);
+    if(!complete) return nullptr;
+    uint32_t crc=0xFFFFFFFFu;
+    for(size_t i=0;i<mtg_protocol::kIconBytes;++i) {
+        crc^=slot->pixels[i];
+        for(int bit=0;bit<8;++bit)
+            crc=(crc>>1)^((crc&1u)?0xEDB88320u:0u);
+    }
+    slot->valid=(crc^0xFFFFFFFFu)==ref;
+    return slot->valid?slot->pixels:nullptr;
+}
+bool drawUploadedIcon(int x,int y,uint32_t ref,int size=24) {
+    const uint8_t *rgba=uploadedPixels(ref);
+    if(!rgba) return false;
+    if(size==24) {assetBlit(rgba,x,y,24,24);return true;}
+    // The smaller plaque icon uses coverage-weighted box filtering so
+    // transparent edges retain their original color.
+    for(int py=0;py<size;++py) for(int px=0;px<size;++px) {
+        int r=0,g=0,b=0,a=0,n=0;
+        for(int sy=py*24/size;sy<(py+1)*24/size;++sy)
+            for(int sx=px*24/size;sx<(px+1)*24/size;++sx) {
+                const auto *p=rgba+(sy*24+sx)*4;
+                r+=p[0]*p[3];g+=p[1]*p[3];b+=p[2]*p[3];a+=p[3];++n;
+            }
+        if(a && n) blendInk(x+px,y+py,r/a,g/a,b/a,a/n);
+    }
+    return true;
+}
+void drawTrackerIcon(int x,int y,mtg_icons::Icon icon,uint32_t custom=0) {
+    if(custom && drawUploadedIcon(x,y,custom)) return;
     const auto &s=mtg_icons::sprite(icon);
     for(int py=0;py<mtg_icons::kSize;++py)
         for(int px=0;px<mtg_icons::kSize;++px) {
@@ -828,7 +886,7 @@ void drawSmallCounter(int x,int y,const MtgTile &tile,int index) {
     const bool pulse=gBottomAnimation==BottomAnimation::Pulse &&
                      gAnimatedTile==index && gAnimationProgress<0.5f;
     drawPaintedCounterFrame(x,y,index,tile.selected||pulse);
-    drawTrackerIcon(x+11,y+4,tile.icon);
+    drawTrackerIcon(x+11,y+4,tile.icon,tile.customIcon);
     char value[20];
     std::snprintf(value,sizeof(value),"%d",tile.value);
     // The master has a built-in separator; only the dynamic value is drawn.
@@ -840,7 +898,7 @@ void drawCachedCounter(int x,int y,const MtgTile &tile,int slot) {
         gAnimatedTile==slot && gAnimationProgress<0.5f;
     const auto &r=slot==0?mtg_ui::kOptionalLeft:mtg_ui::kOptionalRight;
     const SpriteKey key{slot,tile.value,static_cast<int>(tile.icon),
-                        tile.selected,""};
+                        tile.selected,"",tile.customIcon};
     // Pulse affects the frame but not the number color, so distinguish it.
     SpriteKey visual=key;
     if(pulse) visual.kind+=2;
@@ -921,10 +979,10 @@ void drawEditDynamic(const MtgGameView &view) {
             assetBlit(fullEditorRow,x,rowY,kListRight-kListLeft,kRowArtHeight);
             assetBlit(choice.checked?fullEditorCheckOn:fullEditorCheckOff,
                       x+kCheckX-kListLeft,rowY+4,20,20);
-            drawTrackerIcon(x+kIconX-kListLeft,rowY+2,choice.icon);
+            drawTrackerIcon(x+kIconX-kListLeft,rowY+2,choice.icon,choice.customIcon);
             drawEditorLabel({x+kLabelX-kListLeft,rowY,kLabelRight-kLabelX,kRowArtHeight},choice.label);
         };
-        const SpriteKey key{0,0,static_cast<int>(choice.icon),choice.checked,choice.label};
+        const SpriteKey key{0,0,static_cast<int>(choice.icon),choice.checked,choice.label,choice.customIcon};
         if(!drawCachedSprite(gEditorSprites,key,kListLeft,kViewportTop+kRowInsetY,
             kListRight-kListLeft,kRowArtHeight,kListLeft,y,paint))
             paint(kListLeft,y);
@@ -1466,29 +1524,60 @@ void drawBatteryPlaque(int percent) {
 }
 void drawStatusPlaques(const MtgGameView &view) {
     constexpr int cy=164;
-    if(view.activeEffects&2u) drawArcIcon(51,cy,mtg_icons::Icon::CitysBlessing,18);
-    if(view.activeEffects&4u) drawStatusInfinity(82,cy,19);
-    if(view.activeEffects&1u) drawArcCrown(113,cy,18);
+    if(!view.customActiveCount) {
+        // Existing fixed placements are untouched for built-in-only games.
+        if(view.activeEffects&2u) drawArcIcon(51,cy,mtg_icons::Icon::CitysBlessing,18);
+        if(view.activeEffects&4u) drawStatusInfinity(82,cy,19);
+        if(view.activeEffects&1u) drawArcCrown(113,cy,18);
+    } else {
+        constexpr int centers[]={51,82,113};
+        const int shown=std::min(view.activeBadgeCount,view.activeBadgeCount>3?2:3);
+        for(int i=0;i<shown;++i) {
+            const auto &badge=view.activeBadges[i];
+            if(badge.customIcon) {
+                if(!drawUploadedIcon(centers[i]-9,cy-9,badge.customIcon,18))
+                    drawArcIcon(centers[i],cy,mtg_icons::Icon::Custom,18);
+            } else if(badge.builtin>=0) drawArcEffect(badge.builtin,centers[i],cy,18);
+        }
+        if(view.activeBadgeCount>3) {
+            char extra[12];std::snprintf(extra,sizeof(extra),"+%d",view.activeBadgeCount-2);
+            aaText({99,154,29,20},extra,FreeSerif24pt7b,13,kIvory);
+        }
+    }
     drawBatteryPlaque(view.batteryPercent);
 }
 void drawQuickEffects(const MtgGameView &view) {
     // Functional provisional panel only; its own art will be approved
     // independently, rather than modifying either approved existing screen.
     chromePanel(42,77,276,211,18,kGold,color(5,30,23));
-    aaText({65,83,230,23},"ACTIVE EFFECTS",FreeSerif24pt7b,17,kIvory);
-    const char *labels[]={"Monarch","City's Blessing","Unlimited Hand Size"};
-    for(int i=0;i<3;++i) {
+    char heading[40]="ACTIVE EFFECTS";
+    if(view.effectPageCount>1)
+        std::snprintf(heading,sizeof(heading),"ACTIVE EFFECTS  %d/%d",view.effectPage+1,view.effectPageCount);
+    aaText({65,83,230,23},heading,FreeSerif24pt7b,17,kIvory);
+    for(int i=0;i<view.effectRowCount && i<3;++i) {
         const auto r=mtg_ui::kEffectRows[i];
-        const bool active=(view.activeEffects&(1u<<i))!=0;
+        const auto &row=view.effectRows[i];
+        const bool active=row.active;
         chromePanel(r.x,r.y,r.w,r.h,12,active?kGold:kGoldDim,
                     active?color(14,66,40):color(6,29,22));
-        drawArcEffect(i,r.x+23,r.y+17,20);
-        aaText({r.x+43,r.y+3,r.w-80,r.h-6},labels[i],FreeSerif24pt7b,15,kIvory);
+        if(row.builtin>=0) drawArcEffect(row.builtin,r.x+23,r.y+17,20);
+        else if(!drawUploadedIcon(r.x+11,r.y+5,row.customIcon))
+            drawTrackerIcon(r.x+11,r.y+5,mtg_icons::Icon::Custom);
+        aaText({r.x+43,r.y+3,r.w-80,r.h-6},row.label,FreeSerif24pt7b,15,kIvory);
         assetBlit(active?checkboxChecked:checkboxUnchecked,r.x+r.w-29,r.y+8,20,20);
     }
     const auto done=mtg_ui::kEffectDone;
     chromePanel(done.x,done.y,done.w,done.h,10,kGold,color(14,66,40));
     aaText({done.x+5,done.y+3,done.w-10,done.h-6},"DONE",FreeSerif24pt7b,17,kIvory);
+    if(view.effectPageCount>1) {
+        const mtg_ui::Rect buttons[]={mtg_ui::kEffectPrevious,mtg_ui::kEffectNext};
+        for(int i=0;i<2;++i) {
+            const auto &r=buttons[i];
+            const bool enabled=i?view.effectPage+1<view.effectPageCount:view.effectPage>0;
+            chromePanel(r.x,r.y,r.w,r.h,9,enabled?kGold:kGoldDim,color(6,29,22));
+            aaText({r.x+3,r.y+2,r.w-6,r.h-4},i?">":"<",FreeSerif24pt7b,20,enabled?kIvory:kMuted);
+        }
+    }
 }
 
 // Only the transient overlay uses these colors and geometry. The existing
@@ -1837,6 +1926,7 @@ DirtyRows calculateDamage(const PendingStatus &before,
         for(int i=0;i<b.choiceCount && i<kVisibleRows;++i)
             listChanged|=a.choices[i].checked!=b.choices[i].checked ||
                 a.choices[i].icon!=b.choices[i].icon ||
+                a.choices[i].customIcon!=b.choices[i].customIcon ||
                 std::strcmp(a.choices[i].label,b.choices[i].label)!=0;
         if(listChanged) dirty.add(kViewportTop,kViewportBottom);
         return dirty;
@@ -1844,8 +1934,12 @@ DirtyRows calculateDamage(const PendingStatus &before,
     if (b.screen != MtgScreen::Dashboard)
         return DirtyRows::full();
 
-    if (a.activeEffects!=b.activeEffects || a.batteryPercent!=b.batteryPercent)
-        dirty.add(150,178);
+    bool badgesChanged=a.activeEffects!=b.activeEffects ||
+        a.customActiveCount!=b.customActiveCount || a.activeBadgeCount!=b.activeBadgeCount;
+    for(int i=0;i<3;++i)
+        badgesChanged|=a.activeBadges[i].customIcon!=b.activeBadges[i].customIcon ||
+            a.activeBadges[i].builtin!=b.activeBadges[i].builtin;
+    if(badgesChanged || a.batteryPercent!=b.batteryPercent) dirty.add(150,178);
     if (a.deltaVisible!=b.deltaVisible ||
         (b.deltaVisible && a.deltaValue!=b.deltaValue))
         dirty.add(mtg_ui::kDelta.y,mtg_ui::kDelta.y+mtg_ui::kDelta.h);
@@ -1873,6 +1967,7 @@ DirtyRows calculateDamage(const PendingStatus &before,
                         a.tiles[i].selected != b.tiles[i].selected ||
                         a.tiles[i].accent != b.tiles[i].accent ||
                         a.tiles[i].icon != b.tiles[i].icon ||
+                        a.tiles[i].customIcon != b.tiles[i].customIcon ||
                         std::strcmp(a.tiles[i].label,b.tiles[i].label) != 0;
     if (tilesChanged) dirty.add(252, 297);
     return dirty;

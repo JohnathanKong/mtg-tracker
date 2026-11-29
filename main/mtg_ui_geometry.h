@@ -22,6 +22,8 @@ constexpr Rect kEffectsInterior{36,153,93,22};
 constexpr Rect kBatteryInterior{231,153,99,22};
 constexpr Rect kEffectRows[3]={{53,112,254,37},{53,153,254,37},{53,194,254,37}};
 constexpr Rect kEffectDone{118,247,124,34};
+constexpr Rect kEffectPrevious{56,247,54,34};
+constexpr Rect kEffectNext{250,247,54,34};
 constexpr Rect kCasts{99,153,33,21};
 constexpr Rect kTax{285,153,45,21};
 // The damage carousel uses the existing master-art plaque geometry.
