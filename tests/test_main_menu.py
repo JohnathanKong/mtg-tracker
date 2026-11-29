@@ -55,6 +55,17 @@ class MainMenuTests(unittest.TestCase):
         self.assertIn("const bool animate=!gNavSliding",code)
         self.assertIn("const bool full=gNavSliding",code)
         self.assertIn("prefetchMenuNeighbor(snapshot.game)",code)
+    def test_menu_touch_routes_through_dial(self):
+        g=(ROOT/"main/mtg_game.cpp").read_text()
+        release=g.split("if (!currentlyDown && down && !holdTriggered)",1)[1]
+        menu=release.split("} else if (gView.screen==MtgScreen::Dashboard",1)[0]
+        self.assertIn("mtg_ui::menuSwipeDirection(dx,dy)",menu)
+        self.assertIn("if(deckDirection) knobStep(deckDirection)",menu)
+        self.assertIn("else if(mtg_ui::menuTapGesture",menu)
+        self.assertNotIn("selectDeck(",menu)
+        self.assertIn("touchStartScreen==MtgScreen::ChooseDeck",menu)
+        knob=g.split("void knobStep(",1)[1].split("void swipe(",1)[0]
+        self.assertIn("previewDeck(mtg_ui::nextMenuDeck",knob)
     def test_menu_isolation(self):
         g=(ROOT/"main/mtg_game.cpp").read_text()
         preview=g.split("void previewDeck(",1)[1].split("void openMainMenu(",1)[0]

@@ -18,7 +18,11 @@ PSRAM navigation buffers cannot be allocated, the menu opens statically.
 
 ## Deck selection
 The knob uses the same completed-detent events as gameplay counters, with no
-extra menu delay. Horizontal deck slides use 180 ms elapsed-time easing,
+extra menu delay. Swiping left or right selects the next or previous deck
+on finger release through the same dial-selection path, including wraparound.
+A clear horizontal movement of more than 42 pixels is required; a drag
+cannot become a Start New Game or Cancel tap. Horizontal deck slides use
+180 ms elapsed-time easing,
 cached art and title coverage, fixed menu chrome, and clipped transfers.
 Both button layouts are cached at startup. Four bounded PSRAM content slots
 support adjacent-deck prefetch during idle time; visible artwork reads do

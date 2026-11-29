@@ -801,7 +801,8 @@ void knobStep(int direction) {
     if(gDecks.empty()) return;
     if(gView.screen==MtgScreen::ChooseDeck) {
         const int count=int(gDecks.size());
-        if(count>1) previewDeck((gView.deckIndex+direction+count)%count,direction);
+        if(count>1 && direction!=0)
+            previewDeck(mtg_ui::nextMenuDeck(gView.deckIndex,direction,count),direction);
         return;
     }
     if(gView.screen==MtgScreen::Dashboard) changeCounter(direction);
@@ -1007,6 +1008,8 @@ void task(void *) {
     int64_t touchStarted = 0;
     int touchX = 0, touchY = 0;
     int startX = 0, startY = 0;
+    MtgScreen touchStartScreen=MtgScreen::Dashboard;
+    int touchMaxX=0,touchMaxY=0;
     bool draggingCounterPages = false;
     bool draggingDamagePages = false;
     int64_t lastDamageDragUs = 0;
@@ -1039,6 +1042,8 @@ void task(void *) {
         if (currentlyDown && !down) {
             touchStarted = esp_timer_get_time();
             startX = x; startY = y;
+            touchStartScreen=gView.screen;
+            touchMaxX=touchMaxY=0;
             holdTriggered = false;
             draggingCounterPages = false;
             draggingDamagePages = false;
@@ -1053,6 +1058,8 @@ void task(void *) {
         }
         if (currentlyDown) {
             touchX = x; touchY = y;
+            touchMaxX=std::max(touchMaxX,std::abs(x-startX));
+            touchMaxY=std::max(touchMaxY,std::abs(y-startY));
             // Edit Counters behaves like a web scroll container. The list
             // follows the finger pixel-for-pixel, rather than selecting a
             // different four-row page when the touch ends.
@@ -1159,7 +1166,18 @@ void task(void *) {
             // Resolve bottom-to-top navigation before any carousel release
             // or tap. A diagonal gesture with a clearly vertical endpoint
             // must not accidentally change pages or open Edit Counters.
-            if (gView.screen==MtgScreen::Dashboard &&
+            if (touchStartScreen==MtgScreen::ChooseDeck ||
+                gView.screen==MtgScreen::ChooseDeck) {
+                // Consume every menu touch here; a drag must never fall
+                // through into a Start New Game or Cancel button tap.
+                if(touchStartScreen==MtgScreen::ChooseDeck &&
+                    gView.screen==MtgScreen::ChooseDeck) {
+                    const int deckDirection=mtg_ui::menuSwipeDirection(dx,dy);
+                    if(deckDirection) knobStep(deckDirection);
+                    else if(mtg_ui::menuTapGesture(dx,dy,touchMaxX,touchMaxY))
+                        tap(startX,startY);
+                }
+            } else if (gView.screen==MtgScreen::Dashboard &&
                 mtg_ui::isMainMenuSwipe(startY,dx,dy)) {
                 draggingCounterPages=false;
                 draggingDamagePages=false;

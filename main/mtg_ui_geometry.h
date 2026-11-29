@@ -60,6 +60,20 @@ constexpr bool isMainMenuSwipe(int startY,int dx,int dy) {
     const int horizontal=dx<0?-dx:dx;
     return startY>=250 && dy<=-55 && horizontal*13<=(-dy)*10;
 }
+// Menu swipes select a neighboring deck on release. Require a clear
+// horizontal gesture, and wrap exactly like a completed dial detent.
+constexpr int menuSwipeDirection(int dx,int dy) {
+    const int horizontal=dx<0?-dx:dx;
+    const int vertical=dy<0?-dy:dy;
+    return horizontal>42 && horizontal*10>vertical*13 ?
+           (dx<0?1:-1):0;
+}
+constexpr bool menuTapGesture(int dx,int dy,int maxX,int maxY) {
+    return dx>-28 && dx<28 && dy>-28 && dy<28 && maxX<28 && maxY<28;
+}
+constexpr int nextMenuDeck(int index,int direction,int count) {
+    return count>1 && direction!=0 ? (index+direction+count)%count:index;
+}
 constexpr int kCarouselTravel=188;
 constexpr int kCarouselLeft=59,kCarouselRight=240;
 constexpr int kCarouselTop=264,kCarouselBottom=295;
