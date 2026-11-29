@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 
 MAIN = Path(__file__).resolve().parents[1] / "main"
 
@@ -120,7 +121,11 @@ class EmbeddedUiTests(unittest.TestCase):
         self.assertEqual(glyphs[:4], b"MFA1")
         self.assertEqual(glyphs[4], 3)
         offset = 5
+        # Preserve the exact smaller ExtraBold faces, and restore only
+        # the original large Noto Serif Display Bold Life face.
+        expected_face_crc = (0xa68e8e70, 0x18bd6fb3, 0xec50485c)
         for face in range(3):
+            face_start = offset
             size, count = glyphs[offset:offset + 2]
             offset += 2
             self.assertGreater(size, 0)
@@ -140,13 +145,16 @@ class EmbeddedUiTests(unittest.TestCase):
                                       (26, 34, 26)][face])
                     packed = glyphs[offset:offset + (width * height + 1) // 2]
                     coverage = [v for byte in packed for v in (byte >> 4, byte & 15)]
-                    for y in range(height // 4, height // 2):
-                        self.assertGreaterEqual(
-                            max(coverage[y * width:y * width + width // 2]), 9)
+                    if face < 2:
+                        for y in range(height // 4, height // 2):
+                            self.assertGreaterEqual(
+                                max(coverage[y * width:y * width + width // 2]), 9)
                 offset += (width * height + 1) // 2
                 self.assertLessEqual(offset, len(glyphs))
             self.assertIn(ord("0"), codes)
             self.assertIn(ord("+"), codes)
+            self.assertEqual(zlib.crc32(glyphs[face_start:offset]),
+                             expected_face_crc[face])
         self.assertEqual(offset, len(glyphs))
 
 

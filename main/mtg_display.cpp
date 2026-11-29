@@ -1005,7 +1005,8 @@ void drawDashboard(const MtgGameView &view) {
 
     // LIFE / CASTS / TAX / COMMANDER DAMAGE are the fixed lettering
     // from the approved master, not newly placed labels across gold trim.
-    // Changing values use Noto Serif ExtraBold with the original fixed metrics.
+    // Only Life uses the original large Noto Serif Display Bold face.
+    // The smaller changing values retain Noto Serif ExtraBold.
     char number[24];
     std::snprintf(number,sizeof(number),"%d",view.life);
     atlasText({mtg_ui::kLife.x,mtg_ui::kLife.y,mtg_ui::kLife.w,mtg_ui::kLife.h},
