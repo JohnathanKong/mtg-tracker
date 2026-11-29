@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <string_view>
 namespace mtg_icons {
-enum class Icon : uint8_t { Poison, Rad, CommanderDeaths, Experience, Energy, Treasures, Storm, Tickets, Speed, Ring, Dungeon, Monarch, Initiative, CitysBlessing, DayNight, Emblems, ManaPool, Turn, Custom, Count };
+enum class Icon : uint8_t { Poison, Rad, CommanderDeaths, Experience, Energy, Treasures, Storm, Tickets, Speed, Ring, Dungeon, Monarch, Initiative, CitysBlessing, DayNight, Emblems, ManaPool, Turn, Custom, BlueMana, RedMana, GreenMana, BlackMana, WhiteMana, Count };
 constexpr Icon fromId(std::string_view id) {
     if (id == "poison") return Icon::Poison;
     if (id == "rad") return Icon::Rad;
@@ -22,6 +22,11 @@ constexpr Icon fromId(std::string_view id) {
     if (id == "emblems") return Icon::Emblems;
     if (id == "mana_pool") return Icon::ManaPool;
     if (id == "turn") return Icon::Turn;
+    if (id == "mana_blue") return Icon::BlueMana;
+    if (id == "mana_red") return Icon::RedMana;
+    if (id == "mana_green") return Icon::GreenMana;
+    if (id == "mana_black") return Icon::BlackMana;
+    if (id == "mana_white") return Icon::WhiteMana;
     return Icon::Custom;
 }
 constexpr int kSize=24;

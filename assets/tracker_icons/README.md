@@ -21,3 +21,10 @@ Lucide v0.456.0, ISC. Exact source strokes and approved colors, rasterized to an
 - mana_pool: droplets, #94C9ED
 - turn: hourglass, #DDC69A
 - custom: gem, #C2C6CE
+
+The retired built-in IDs remain in the atlas for stable indices. Five original mana outlines were appended at native 24×24 size:
+- mana_blue: Blue Mana, #7CC6F5
+- mana_red: Red Mana, #F48670
+- mana_green: Green Mana, #87D495
+- mana_black: Black Mana, #C5BDDD
+- mana_white: White Mana, #FFF0C7

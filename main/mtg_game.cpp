@@ -67,18 +67,27 @@ const CounterDef kCatalog[] = {
     {"poison", "Poison"}, {"rad", "Radiation"}, {"experience", "Experience"},
     {"energy", "Energy"}, {"treasures", "Treasures"}, {"storm", "Storm"},
     {"speed", "Speed"}, {"ring", "Ring Temptation"},
-    {"monarch", "Monarch"},
-    {"citys_blessing", "City Blessing"}, {"day_night", "Day Night"},
-    {"emblems", "Emblems"}, {"mana_pool", "Mana Pool"}, {"turn", "Turn"}
+    {"day_night", "Day Night"},
+    {"mana_blue", "Blue Mana"},
+    {"mana_red", "Red Mana"},
+    {"mana_green", "Green Mana"},
+    {"mana_black", "Black Mana"},
+    {"mana_white", "White Mana"},
+    {"turn", "Turn"}
 };
 // Retired built-in IDs must not reappear from old synced decks or NVS.
 constexpr bool isRetiredTracker(std::string_view id) {
     return id == "commander_deaths" || id == "tickets" ||
-           id == "dungeon" || id == "initiative";
+           id == "dungeon" || id == "initiative" ||
+           id == "monarch" || id == "citys_blessing" ||
+           id == "emblems" || id == "mana_pool";
 }
 static_assert(isRetiredTracker("commander_deaths") && isRetiredTracker("tickets") &&
               isRetiredTracker("dungeon") && isRetiredTracker("initiative"));
+static_assert(isRetiredTracker("monarch") && isRetiredTracker("citys_blessing") &&
+              isRetiredTracker("emblems") && isRetiredTracker("mana_pool"));
 static_assert(!isRetiredTracker("commander_damage") && !isRetiredTracker("custom-1"));
+static_assert(!isRetiredTracker("mana_blue") && !isRetiredTracker("mana_red") && !isRetiredTracker("mana_green") && !isRetiredTracker("mana_black") && !isRetiredTracker("mana_white"));
 bool isPermanent(const std::string &id) {
     return id == "life" || id == "commander_casts" ||
            id == "commander_damage";
