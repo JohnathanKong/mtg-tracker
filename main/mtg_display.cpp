@@ -1056,7 +1056,55 @@ void drawChangeBadge(const MtgGameView &view) {
     // before using it. The fallback supports both signs and fits long values.
     const auto ink=color(red,green,blue);
     const TextRect text{r.x+7,r.y+3,r.w-14,r.h-6};
-    if (gAaReady && glyphForAa(gAaFaces[1],'+') && glyphForAa(gAaFaces[1],'-') &&
+    if (view.deltaValue<0) {
+        // A font's hyphen can sit near its baseline and look like a decimal.
+        // Keep the digits in their original font, but draw a real, centered
+        // mathematical minus independently. Center the sign and digits as
+        // a single group, not in two fixed columns.
+        constexpr int signWidth=10, signGap=4;
+        constexpr int prefix=signWidth+signGap;
+        const char *digits=value+1;
+        int width=0,faceSize=-1;
+        if (gAaReady && glyphForAa(gAaFaces[1],'+') && glyphForAa(gAaFaces[1],'-') &&
+            glyphForAa(gAaFaces[0],'+') && glyphForAa(gAaFaces[0],'-')) {
+            for (int size=1;size>=0;--size) {
+                const auto &face=gAaFaces[size];
+                int pen=0,left=0,right=0,top=0,bottom=0;
+                bool visible=false;
+                for(const char *p=digits;*p;++p) {
+                    const auto *g=glyphForAa(face,static_cast<unsigned char>(*p));
+                    if(!g) continue;
+                    if(g->width && g->height) {
+                        const int x=pen+g->xBearing,y=g->yBearing;
+                        left=visible?std::min(left,x):x;
+                        right=visible?std::max(right,x+g->width):x+g->width;
+                        top=visible?std::min(top,y):y;
+                        bottom=visible?std::max(bottom,y+g->height):y+g->height;
+                        visible=true;
+                    }
+                    pen+=g->advance;
+                }
+                if(visible && right-left<=text.w-prefix && bottom-top<=text.h) {
+                    faceSize=size;
+                    width=right-left;
+                    break;
+                }
+            }
+        }
+        if(faceSize<0) {
+            const auto ext=getFontExtents(FreeSerif24pt7b,digits);
+            if(!ext.visible) return;
+            const float scale=std::min({0.90f,20.0f/float(ext.height()),
+                float(text.h)/float(ext.height()),float(text.w-prefix)/float(ext.width())});
+            width=std::max(1,int(ext.width()*scale+0.5f));
+        }
+        const int left=text.x+(text.w-prefix-width)/2;
+        const TextRect digitRect{left+prefix,text.y,width,text.h};
+        if(faceSize>=0) atlasText(digitRect,digits,faceSize,ink);
+        else aaText(digitRect,digits,FreeSerif24pt7b,20,ink);
+        const float midY=text.y+text.h*0.5f;
+        softStroke(left+1.5f,midY,left+signWidth-1.5f,midY,2.5f,red,green,blue);
+    } else if (gAaReady && glyphForAa(gAaFaces[1],'+') && glyphForAa(gAaFaces[1],'-') &&
         glyphForAa(gAaFaces[0],'+') && glyphForAa(gAaFaces[0],'-'))
         atlasText(text,value,1,ink);
     else
