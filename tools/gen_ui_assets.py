@@ -23,18 +23,20 @@ ROOT = HERE.parent
 PACK = ROOT / 'assets' / 'mtg_ornate_firmware_assets.zip'
 SIZES = {
     'hud_chrome': (360, 360),
-    'player_normal': (68, 30),
-    'player_selected': (68, 30),
-    'counter_teal': (106, 25),
-    'counter_brass': (106, 25),
-    'counter_teal_selected': (106, 25),
-    'counter_brass_selected': (106, 25),
-    'pencil': (33, 25),
+    'player_normal': (87, 44),
+    'player_selected': (87, 44),
+    'counter_teal': (88, 32),
+    'counter_brass': (88, 32),
+    'counter_teal_selected': (88, 32),
+    'counter_brass_selected': (88, 32),
+    'pencil': (47, 32),
     'editor': (288, 244),
     'editor_row_checked': (250, 39),
     'editor_row_unchecked': (250, 39),
     'checkbox_checked': (20, 20),
     'checkbox_unchecked': (20, 20),
+    'icon_poison': (18, 21),
+    'icon_experience': (24, 21),
 }
 
 
@@ -68,7 +70,7 @@ def main() -> None:
             (output / (name + '.rgba')).write_bytes(raw)
             if name == 'hud_chrome':
                 (output / 'hud_chrome_preview.png').write_bytes(png_bytes(raw, w, h))
-    print('Loaded 13 independent high-fidelity UI assets:',
+    print('Loaded 15 independent high-fidelity UI assets:',
           hashlib.sha256(PACK.read_bytes()).hexdigest()[:12])
 
 

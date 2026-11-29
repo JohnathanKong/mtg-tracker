@@ -57,18 +57,20 @@ class EmbeddedUiTests(unittest.TestCase):
         script = MAIN.parent / "tools" / "gen_ui_assets.py"
         expected = {
             "hud_chrome": (360, 360),
-            "player_normal": (68, 30),
-            "player_selected": (68, 30),
-            "counter_teal": (106, 25),
-            "counter_brass": (106, 25),
-            "counter_teal_selected": (106, 25),
-            "counter_brass_selected": (106, 25),
-            "pencil": (33, 25),
+            "player_normal": (87, 44),
+            "player_selected": (87, 44),
+            "counter_teal": (88, 32),
+            "counter_brass": (88, 32),
+            "counter_teal_selected": (88, 32),
+            "counter_brass_selected": (88, 32),
+            "pencil": (47, 32),
             "editor": (288, 244),
             "editor_row_checked": (250, 39),
             "editor_row_unchecked": (250, 39),
             "checkbox_checked": (20, 20),
             "checkbox_unchecked": (20, 20),
+            "icon_poison": (18, 21),
+            "icon_experience": (24, 21),
         }
         with tempfile.TemporaryDirectory() as temp:
             subprocess.run([sys.executable, str(script), temp],
@@ -104,7 +106,7 @@ class EmbeddedUiTests(unittest.TestCase):
             "counter_teal", "counter_brass", "counter_teal_selected",
             "counter_brass_selected", "pencil", "editor",
             "editor_row_checked", "editor_row_unchecked",
-            "checkbox_checked", "checkbox_unchecked",
+            "checkbox_checked", "checkbox_unchecked", "icon_poison", "icon_experience",
         )
         for name in names:
             self.assertIn(f'"{name}.rgba"', cmake)

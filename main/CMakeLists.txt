@@ -1,4 +1,4 @@
-# Extract 13 independently generated transparent art assets at native dimensions.
+# Extract 15 independently generated transparent art assets at native dimensions.
 # Python standard library only. Artwork is supplied in assets/ as compressed RGBA.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(MTG_GENERATED_DIR "${CMAKE_CURRENT_LIST_DIR}")
@@ -35,6 +35,8 @@ idf_component_register(
         "editor_row_unchecked.rgba"
         "checkbox_checked.rgba"
         "checkbox_unchecked.rgba"
+        "icon_poison.rgba"
+        "icon_experience.rgba"
     PRIV_REQUIRES
         esp_driver_usb_serial_jtag
         esp_driver_spi

@@ -2,10 +2,21 @@
 namespace mtg_ui {
 struct Rect { int x,y,w,h; };
 constexpr int kCenter=180;
-constexpr int kInnerSafeRadius=167;
-constexpr Rect kOptionalLeft{50,259,106,25};
-constexpr Rect kOptionalRight{165,259,106,25};
-constexpr Rect kEditButton{276,259,33,25};
+constexpr int kInnerSafeRadius=170;
+// Native 360px coordinates measured from the approved master artwork.
+constexpr Rect kOptionalLeft{59,264,88,32};
+constexpr Rect kOptionalRight{153,264,88,32};
+constexpr Rect kEditButton{250,264,47,32};
+constexpr Rect kPlayers[3]={{48,204,87,44},{136,204,87,44},{224,204,87,44}};
+constexpr Rect kLife{135,111,90,43};
+constexpr Rect kCasts{99,153,33,21};
+constexpr Rect kTax{285,153,45,21};
+constexpr int kCarouselTravel=188;
+constexpr int kCarouselLeft=59,kCarouselRight=240;
+constexpr int kCarouselTop=264,kCarouselBottom=295;
+constexpr bool contains(const Rect &r,int x,int y) {
+    return x>=r.x && x<r.x+r.w && y>=r.y && y<r.y+r.h;
+}
 constexpr int cornerRadiusSquared(int x,int y) {
     const int dx=x-kCenter,dy=y-kCenter;
     return dx*dx+dy*dy;

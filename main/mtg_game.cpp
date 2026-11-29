@@ -7,6 +7,7 @@
 // Each input callback updates state; display rendering happens on another task.
 
 #include "mtg_game.h"
+#include "mtg_ui_geometry.h"
 #include "mtg_scroll.h"
 #include "mtg_display.h"
 #include "mtg_rotary.h"
@@ -615,7 +616,7 @@ void knobStep(int direction) {
 
 void swipe(int direction, int originY, bool vertical) {
     if (gView.screen == MtgScreen::Dashboard) {
-        if (originY >= 195 && originY <= 253) {
+        if (originY >= 185 && originY <= 249) {
             const int maxPage = std::max(0, (gOpponentCount - 1) / 3);
             const int target = std::clamp(gOpponentPage + direction, 0, maxPage);
             if (target != gOpponentPage) {
@@ -746,39 +747,39 @@ void tap(int x, int y) {
         return;
     }
 
-    if (y < 101) {
+    if (y < 94) {
         gView.screen = MtgScreen::ChooseDeck;
-    } else if (y >= 207 && y <= 249 && x >= 25 && x <= 70) {
+    } else if (y >= 204 && y <= 246 && x >= 18 && x < 48) {
         changeOpponentCount(-1);
         return;
-    } else if (y >= 207 && y <= 249 && x >= 290 && x <= 335) {
+    } else if (y >= 204 && y <= 246 && x >= 311 && x <= 341) {
         changeOpponentCount(+1);
         return;
-    } else if (y >= 209 && y <= 245 && x >= 73 && x <= 287) {
-        int segment = x < 144 ? 0 : x < 217 ? 1 : 2;
+    } else if (y >= 204 && y <= 247 && x >= 48 && x < 311) {
+        int segment = x < 136 ? 0 : x < 224 ? 1 : 2;
         const int opponent = gOpponentPage * 3 + segment;
         if (opponent < gOpponentCount) {
             gOpponentSelected = opponent;
             gActiveTracker = -1;
             gView.selected = MtgCounter::CommanderDamage;
         }
-    } else if (y >= 107 && y <= 160) {
+    } else if (y >= 94 && y <= 153 && x >= 124 && x <= 235) {
         gView.selected = MtgCounter::Life;
         gActiveTracker = -1;
         gOpponentSelected = -1;
-    } else if (y >= 160 && y < 191) {
+    } else if (y >= 149 && y < 181) {
         gView.selected = MtgCounter::Casts;
         gActiveTracker = -1;
         gOpponentSelected = -1;
-    } else if (y >= 256 && y <= 289 && x >= 274 && x <= 313) {
+    } else if (mtg_ui::contains(mtg_ui::kEditButton,x,y)) {
         // The only way to edit the set of optional counters.
         gView.screen = MtgScreen::EditCounters;
         gView.editScrollPx = 0;
         gAvailableDirty = true;
-    } else if (y >= 259 && y <= 288) {
+    } else if (y >= mtg_ui::kCarouselTop && y <= mtg_ui::kCarouselBottom) {
         int tile = -1;
-        if (x >= 48 && x <= 156) tile = 0;
-        else if (x >= 165 && x <= 273) tile = 1;
+        if (mtg_ui::contains(mtg_ui::kOptionalLeft,x,y)) tile=0;
+        else if (mtg_ui::contains(mtg_ui::kOptionalRight,x,y)) tile=1;
         if (tile >= 0) {
             const int index = gView.page * 2 + tile;
             if (index < int(gTrackers.size())) {
@@ -879,9 +880,8 @@ void task(void *) {
             // Horizontal swipes move the bottom counter carousel from most
             // of the dashboard, just like the prior gesture handler. Player
             // damage has its own swipe region; EDIT remains a tap target.
-            const bool damageSwipe = startY >= 195 && startY <= 253;
-            const bool editTarget = startY >= 256 && startY <= 289 &&
-                                    startX >= 279 && startX <= 321;
+            const bool damageSwipe = startY >= 185 && startY <= 249;
+            const bool editTarget = mtg_ui::contains(mtg_ui::kEditButton,startX,startY);
             if (gView.screen == MtgScreen::Dashboard && !damageSwipe &&
                 !editTarget && startY >= 42 && startY <= 335 &&
                 startX >= 25 && startX <= 335 && gView.pageCount > 1) {
@@ -891,7 +891,7 @@ void task(void *) {
                     draggingCounterPages = true;
                 }
                 if (draggingCounterPages) {
-                    int offset = std::clamp(dx, -226, 226);
+                    int offset = std::clamp(dx,-mtg_ui::kCarouselTravel,mtg_ui::kCarouselTravel);
                     if ((offset < 0 && gView.page >= gView.pageCount - 1) ||
                         (offset > 0 && gView.page == 0))
                         offset = 0;
@@ -909,8 +909,8 @@ void task(void *) {
             // Long hold over LIFE starts a *confirmation*, never an instant reset.
             if (!holdTriggered && !draggingCounterPages &&
                 gView.screen == MtgScreen::Dashboard &&
-                startX >= 115 && startX <= 245 &&
-                startY >= 117 && startY <= 181 &&
+                startX >= 124 && startX <= 235 &&
+                startY >= 94 && startY <= 153 &&
                 std::abs(x - startX) < 25 && std::abs(y - startY) < 25 &&
                 esp_timer_get_time() - touchStarted >= 1800000) {
                 gView.screen = MtgScreen::ConfirmReset;
@@ -924,7 +924,7 @@ void task(void *) {
             if (draggingCounterPages) {
                 // A short drag springs back; a committed drag snaps to the
                 // neighbouring page from the finger's actual release offset.
-                const int offset = std::clamp(dx, -226, 226);
+                const int offset = std::clamp(dx,-mtg_ui::kCarouselTravel,mtg_ui::kCarouselTravel);
                 const int direction = offset < 0 ? 1 : -1;
                 const int candidate = gView.page + direction;
                 if (std::abs(offset) >= 68 && candidate >= 0 &&

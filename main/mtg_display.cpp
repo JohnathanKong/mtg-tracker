@@ -72,6 +72,8 @@ extern "C" const uint8_t editorRowChecked[] asm("_binary_editor_row_checked_rgba
 extern "C" const uint8_t editorRowUnchecked[] asm("_binary_editor_row_unchecked_rgba_start");
 extern "C" const uint8_t checkboxChecked[] asm("_binary_checkbox_checked_rgba_start");
 extern "C" const uint8_t checkboxUnchecked[] asm("_binary_checkbox_unchecked_rgba_start");
+extern "C" const uint8_t poisonAsset[] asm("_binary_icon_poison_rgba_start");
+extern "C" const uint8_t experienceAsset[] asm("_binary_icon_experience_rgba_start");
 extern "C" const uint8_t font_start[] asm("_binary_ui_font_atlas_lz4_start");
 extern "C" const uint8_t font_end[] asm("_binary_ui_font_atlas_lz4_end");
 
@@ -105,11 +107,11 @@ constexpr uint16_t color(unsigned red, unsigned green, unsigned blue) {
 }
 constexpr uint16_t kBg       = color(9, 14, 23);
 constexpr uint16_t kSurface  = color(20, 31, 44);
-constexpr uint16_t kGold     = color(229, 185, 107);
+constexpr uint16_t kGold     = color(247, 211, 140);
 constexpr uint16_t kGoldDim  = color(83, 66, 47);
-constexpr uint16_t kIvory    = color(250, 235, 210);
+constexpr uint16_t kIvory    = color(247, 231, 189);
 constexpr uint16_t kMuted    = color(143, 160, 181);
-constexpr uint16_t kTeal     = color(108, 215, 184);
+constexpr uint16_t kTeal     = color(149, 247, 215);
 constexpr uint16_t kGreen    = color(140, 221, 166);
 constexpr uint16_t kRed      = color(238, 140, 131);
 constexpr uint16_t kTrack    = color(53, 69, 81);
@@ -426,14 +428,13 @@ void drawHeroArt() {
             if (d2 > 173 * 173) { pixel(x, y, kBg); continue; }
 
             int red = 7, green = y < 220 ? 20 : 13, blue = y < 220 ? 26 : 18;
-            if (gHasArt && y < 213) {
+            if (gHasArt && y < 150) {
                 const uint16_t swapped = gArt[y * 360 + x];
                 const uint16_t rgb = uint16_t((swapped >> 8) | (swapped << 8));
                 const int ar = ((rgb >> 11) & 31) * 255 / 31;
                 const int ag = ((rgb >> 5) & 63) * 255 / 63;
                 const int ab = (rgb & 31) * 255 / 31;
-                int opacity = y < 138 ? 255 : std::max(0, (212 - y) * 255 / 74);
-                if (d2 > 164 * 164) opacity = opacity * 65 / 100;
+                const int opacity = 255; // aperture and edge alpha come from the approved master asset
                 red = (ar * opacity + red * (255 - opacity)) / 255;
                 green = (ag * opacity + green * (255 - opacity)) / 255;
                 blue = (ab * opacity + blue * (255 - opacity)) / 255;
@@ -741,31 +742,29 @@ void drawPaintedCounterFrame(int x,int y,int slot,bool selected) {
     const uint8_t *const bitmap=slot==0 ?
        (selected?tealSelectedAsset:tealAsset):
        (selected?brassSelectedAsset:brassAsset);
-    assetBlit(bitmap,x,y,106,25);
+    assetBlit(bitmap,x,y,mtg_ui::kOptionalLeft.w,mtg_ui::kOptionalLeft.h);
 }
 
-void drawSmallCounter(int x, int y, const MtgTile &tile, int index) {
-    const float p = std::clamp(gAnimationProgress, 0.0f, 1.0f);
-    // A short gold/teal highlight on selection or value changes.
-    const int glow = gBottomAnimation == BottomAnimation::Pulse &&
-                     gAnimatedTile == index ? int(68.0f * (1.0f-p)) : 0;
-    drawPaintedCounterFrame(x,y,index,tile.selected);
-    if (tile.selected || glow) {
-        // Small jewel-like selection glint, without covering the painted
-        // texture with an opaque rectangle.
-        softStroke(float(x+8),float(y+3),float(x+92),float(y+3),
-                   1.1f,uint8_t(std::min(255,192+glow)),
-                   uint8_t(std::min(255,222+glow)),191);
-    }
-    bottomIcon(x + 20, y + 12, tile.label, tile.selected);
-    // Divider and large clean numeric value; never draw a text label here.
-    softStroke(float(x+39),float(y+5),float(x+39),float(y+20),
-               1.0f,157,163,142);
+void drawSmallCounter(int x,int y,const MtgTile &tile,int index) {
+    // Single exact-size sprite, never a second outline over the frame.
+    const bool pulse=gBottomAnimation==BottomAnimation::Pulse &&
+                     gAnimatedTile==index && gAnimationProgress<0.5f;
+    drawPaintedCounterFrame(x,y,index,tile.selected||pulse);
+    char lower[36]{};
+    for (int i=0;i<35 && tile.label[i];++i)
+        lower[i]=char(std::tolower(static_cast<unsigned char>(tile.label[i])));
+    if (std::strstr(lower,"poison")||std::strstr(lower,"death"))
+        assetBlit(poisonAsset,x+14,y+5,18,21);
+    else if (std::strstr(lower,"experience")||std::strstr(lower,"storm"))
+        assetBlit(experienceAsset,x+15,y+5,24,21);
+    else
+        bottomIcon(x+23,y+16,tile.label,tile.selected);
     char value[20];
-    std::snprintf(value, sizeof(value), "%d", tile.value);
-    atlasText({x + 43, y + 2, 60, 21}, value, 1,
-              tile.selected ? kTeal : kIvory);
+    std::snprintf(value,sizeof(value),"%d",tile.value);
+    // The master has a built-in separator; only the dynamic value is drawn.
+    atlasText({x+43,y+5,38,22},value,1,tile.selected?kTeal:kIvory);
 }
+
 void drawEditCounterButton() {
     assetBlit(pencilAsset,mtg_ui::kEditButton.x,mtg_ui::kEditButton.y,
               mtg_ui::kEditButton.w,mtg_ui::kEditButton.h);
@@ -893,48 +892,46 @@ void drawDashboard(const MtgGameView &view) {
 
     // One plaque sprite per visible opponent. No overlapping normal +
     // selected outlines; the original ornamental background is untouched.
-    const int playerX[3]={72,145,218};
     for(int i=0;i<3;++i) {
         if (!view.damageIndices[i]) continue;
         const bool selected=view.selectedDamage==view.damageIndices[i]-1;
-        assetBlit(selected ? playerSelectedAsset : playerAsset,
-                  playerX[i],214,68,30);
+        const auto &r=mtg_ui::kPlayers[i];
+        assetBlit(selected ? playerSelectedAsset : playerAsset,r.x,r.y,r.w,r.h);
     }
 
     if (!gHasArt)
         atlasText({88, 55, 184, 21}, "SYNC ART", 0, kMuted);
 
-    // Stable labels are drawn with the existing Noto Serif font atlas.
-    // Decorative bitmaps never contain text or sample numbers.
-    atlasText({39,165,45,22},"CASTS",0,kIvory);
-    atlasText({233,165,41,22},"TAX",0,kIvory);
-    atlasText({91,196,178,18},"COMMANDER DAMAGE",0,kGold);
+    // LIFE / CASTS / TAX / COMMANDER DAMAGE are the fixed lettering
+    // from the approved master, not newly placed labels across gold trim.
+    // The changing values use one Noto Serif Display Bold raster atlas.
     char number[24];
-    atlasText({152, 102, 56, 20}, "LIFE", 0, kGold);
-    std::snprintf(number, sizeof(number), "%d", view.life);
-    atlasText({129, 120, 102, 45}, number, 2,
-              view.selected == MtgCounter::Life ? kTeal : kIvory);
-    std::snprintf(number, sizeof(number), "%d", view.casts);
-    atlasText({87, 163, 41, 26}, number, 1,
-              view.selected == MtgCounter::Casts ? kTeal : kIvory);
-    std::snprintf(number, sizeof(number), "+%d", view.casts * 2);
-    atlasText({277, 163, 51, 26}, number, 1, kIvory);
+    std::snprintf(number,sizeof(number),"%d",view.life);
+    atlasText({mtg_ui::kLife.x,mtg_ui::kLife.y,mtg_ui::kLife.w,mtg_ui::kLife.h},
+              number,2,kIvory);
+    std::snprintf(number,sizeof(number),"%d",view.casts);
+    atlasText({mtg_ui::kCasts.x,mtg_ui::kCasts.y,mtg_ui::kCasts.w,mtg_ui::kCasts.h},
+              number,1,view.selected==MtgCounter::Casts?kTeal:kIvory);
+    std::snprintf(number,sizeof(number),"+%d",view.casts*2);
+    atlasText({mtg_ui::kTax.x,mtg_ui::kTax.y,mtg_ui::kTax.w,mtg_ui::kTax.h},
+              number,1,kIvory);
 
-    // Three opponent slots are visible at once, independent of optional
-    // counter pagination. Touch selects one opponent, dial adjusts damage;
-    // the ornate +/- controls add/remove opponents, never adjust a value.
-    const int cellX[3] = {72, 145, 218};
-    for (int slot = 0; slot < 3; ++slot) {
-        const int opponent = view.damageIndices[slot];
-        if (!opponent) continue;
+    // Small functional deviation from the concept: the side jewels are
+    // also remove/add-opponent buttons, with a live minus/plus glyph.
+    atlasText({22,209,20,21},"-",1,kIvory);
+    atlasText({316,209,20,21},"+",1,kIvory);
+    for(int slot=0;slot<3;++slot) {
+        const int opponent=view.damageIndices[slot];
+        if(!opponent)continue;
+        const auto &r=mtg_ui::kPlayers[slot];
         char player[12];
-        std::snprintf(player, sizeof(player), "P%d", opponent);
-        atlasText({cellX[slot]+4, 218, 19, 20}, player, 0, kGold);
-        std::snprintf(number, sizeof(number), "%d", view.damageValues[slot]);
-        // Forty pixels reserved for THREE full digits; never clip the
-        // rightmost player or accidentally overlap another plaque.
-        atlasText({cellX[slot]+23, 216, 41, 24}, number, 1,
-                  view.selectedDamage == opponent - 1 ? kTeal : kIvory);
+        std::snprintf(player,sizeof(player),"P%d",opponent);
+        // The master stacks labels OVER the numbers. Both have fixed
+        // measured safe boxes with space for three-digit damage totals.
+        atlasText({r.x+17,r.y+5,53,10},player,0,kGold);
+        std::snprintf(number,sizeof(number),"%d",view.damageValues[slot]);
+        atlasText({r.x+13,r.y+16,61,19},number,1,
+                  view.selectedDamage==opponent-1?kTeal:kIvory);
     }
     // No oversized shared tray: its corners escaped the round safe area.
     // Individual capsules and Edit all remain inside the native circle.
@@ -946,11 +943,11 @@ void drawDashboard(const MtgGameView &view) {
 
     // Only counter pages move on a horizontal swipe. Life, Casts, Tax and
     // Commander Damage always remain visible.
-    const int dots = std::min(5, std::max(1, view.pageCount));
-    const int dotStart = 180 - (dots - 1) * 10 / 2;
-    for (int i = 0; i < dots; ++i) {
-        fillRound(dotStart + i * 10 - 2, 302, 5, 5, 2,
-                  i == view.page ? kGold : kGoldDim);
+    const int dots = std::min(5,std::max(1,view.pageCount));
+    const int dotStart=179-(dots-1)*12/2;
+    if(view.pageCount>1) for(int i=0;i<dots;++i) {
+        fillRound(dotStart+i*12-3,255,6,6,3,
+                  i==view.page?kGold:color(103,112,103));
     }
     // Optional counter selection is handled by EDIT, not a plus icon.
 }
@@ -960,7 +957,7 @@ void drawDashboard(const MtgGameView &view) {
 // ten pixels. The rest of the HUD, particularly Edit, never moves.
 void bottomFromBackdrop() {
     if (!gBackdrop) return;
-    for(int y=250;y<292;++y)
+    for(int y=mtg_ui::kCarouselTop;y<=mtg_ui::kCarouselBottom;++y)
         std::memcpy(gFrame+size_t(y)*360u,gBackdrop+size_t(y)*360u,360u*2u);
 }
 void drawBottomPair(const MtgGameView &view, int shift) {
@@ -978,14 +975,15 @@ void drawBottomFingerDrag(const MtgGameView &view,int offset) {
     if (!gBackdrop) return;
     bottomFromBackdrop();
     gCounterClip=true;
-    gClipLeft=47;gClipRight=274;gClipTop=255;gClipBottom=290;
+    gClipLeft=mtg_ui::kCarouselLeft;gClipRight=mtg_ui::kCarouselRight;
+    gClipTop=mtg_ui::kCarouselTop;gClipBottom=mtg_ui::kCarouselBottom;
     drawBottomPair(view,offset);
     if (view.dragTargetPage>=0 && view.dragTileCount>0 && offset!=0) {
         MtgGameView neighbor{};
         neighbor.tileCount=view.dragTileCount;
         for (int i=0;i<view.dragTileCount && i<2;++i)
             neighbor.tiles[i]=view.dragTiles[i];
-        drawBottomPair(neighbor,offset+(offset<0?230:-230));
+        drawBottomPair(neighbor,offset+(offset<0?mtg_ui::kCarouselTravel:-mtg_ui::kCarouselTravel));
     }
     gCounterClip=false;
     drawEditCounterButton();
@@ -1000,11 +998,12 @@ void drawBottomTransition(const MtgGameView &before,
     // released, instead of jumping back to the beginning of the page.
     const float smooth=gSlideStartFraction +
                        (1.0f-gSlideStartFraction)*eased;
-    constexpr int travel=230;
+    constexpr int travel=mtg_ui::kCarouselTravel;
     const int moved=int(float(travel)*smooth+0.5f);
     const int dir=gSlideDirection;
     gCounterClip=true;
-    gClipLeft=47;gClipRight=274;gClipTop=255;gClipBottom=290;
+    gClipLeft=mtg_ui::kCarouselLeft;gClipRight=mtg_ui::kCarouselRight;
+    gClipTop=mtg_ui::kCarouselTop;gClipBottom=mtg_ui::kCarouselBottom;
     drawBottomPair(before,-dir*moved);
     drawBottomPair(after,dir*(travel-moved));
     gCounterClip=false;
@@ -1014,7 +1013,8 @@ void redrawBottomPulse(const MtgGameView &view) {
     if (!gBackdrop) return;
     bottomFromBackdrop();
     gCounterClip=true;
-    gClipLeft=47;gClipRight=274;gClipTop=255;gClipBottom=290;
+    gClipLeft=mtg_ui::kCarouselLeft;gClipRight=mtg_ui::kCarouselRight;
+    gClipTop=mtg_ui::kCarouselTop;gClipBottom=mtg_ui::kCarouselBottom;
     drawBottomPair(view,0);
     gCounterClip=false;
     drawEditCounterButton();
@@ -1204,20 +1204,20 @@ DirtyRows calculateDamage(const PendingStatus &before,
 
     if (a.life != b.life ||
         (a.selected == MtgCounter::Life) != (b.selected == MtgCounter::Life))
-        dirty.add(100, 165);
+        dirty.add(110, 154);
     if (a.casts != b.casts ||
         (a.selected == MtgCounter::Casts) != (b.selected == MtgCounter::Casts))
-        dirty.add(155, 195);
+        dirty.add(153, 175);
     bool damageChanged = a.damagePage != b.damagePage ||
                          a.damagePlayers != b.damagePlayers ||
                          a.selectedDamage != b.selectedDamage;
     for (int i = 0; i < 3; ++i)
         damageChanged |= a.damageIndices[i] != b.damageIndices[i] ||
                          a.damageValues[i] != b.damageValues[i];
-    if (damageChanged) dirty.add(197, 250);
+    if (damageChanged) dirty.add(204, 249);
     if (a.dragActive != b.dragActive ||
         a.dragOffsetPx != b.dragOffsetPx)
-        dirty.add(250, 320);
+        dirty.add(252, 297);
     bool tilesChanged = a.page != b.page || a.pageCount != b.pageCount ||
                         a.tileCount != b.tileCount;
     for (int i = 0; i < 4; ++i)
@@ -1225,7 +1225,7 @@ DirtyRows calculateDamage(const PendingStatus &before,
                         a.tiles[i].selected != b.tiles[i].selected ||
                         a.tiles[i].accent != b.tiles[i].accent ||
                         std::strcmp(a.tiles[i].label,b.tiles[i].label) != 0;
-    if (tilesChanged) dirty.add(247, 320);
+    if (tilesChanged) dirty.add(252, 297);
     return dirty;
 }
 bool presentDirty(const DirtyRows &dirty) {
@@ -1345,7 +1345,7 @@ void displayTask(void *) {
                     gBottomAnimation = BottomAnimation::Slide;
                     gSlideDirection = now.page > old.page ? 1 : -1;
                     gSlideStartFraction = old.dragActive ?
-                        std::clamp(float(std::abs(old.dragOffsetPx))/230.0f,0.0f,1.0f) : 0.0f;
+                        std::clamp(float(std::abs(old.dragOffsetPx))/float(mtg_ui::kCarouselTravel),0.0f,1.0f) : 0.0f;
                     gAnimatedTile = -1;
                     gAnimationStartedUs = esp_timer_get_time();
                 } else if (old.dragActive && !now.dragActive &&
@@ -1425,7 +1425,7 @@ void displayTask(void *) {
                     int(float(gSnapFromOffset)*(1.0f-eased)));
             } else
                 redrawBottomPulse(snapshot.game);
-            if (!presentRows(250,292)) {
+            if (!presentRows(mtg_ui::kCarouselTop,mtg_ui::kCarouselBottom+1)) {
                 ESP_LOGE(kTag,"LCD bottom animation transfer failed");
                 break;
             }
