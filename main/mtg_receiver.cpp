@@ -15,6 +15,7 @@
 
 #include "mtg_display.h"
 #include "mtg_game.h"
+#include "mtg_battery.h"
 #include "mtg_protocol.h"
 #include "cJSON.h"
 #include "driver/usb_serial_jtag.h"
@@ -286,6 +287,23 @@ void commitTransfer() {
 }
 
 void processLine(const char *command) {
+    if (std::strcmp(command,"MTG1 BATTERY")==0) {
+        // Read-only diagnostic; does not change the game or deck library.
+        if (receiving) { reply("MTG1 ERROR BUSY"); return; }
+        static mtg_battery::Sample samples[mtg_battery::kCapacity];
+        const size_t count=mtg_battery_snapshot(samples,mtg_battery::kCapacity);
+        char output[128];
+        std::snprintf(output,sizeof(output),"MTG1 BATTERY BEGIN %u",static_cast<unsigned>(count));
+        reply(output);
+        for(size_t i=0;i<count;++i) {
+            const auto &s=samples[i];
+            std::snprintf(output,sizeof(output),"MTG1 BATTERY %lu %d %d %d",
+                static_cast<unsigned long>(s.uptimeSec),s.raw,s.pinMv,s.senseMv);
+            reply(output);
+        }
+        reply("MTG1 BATTERY END");
+        return;
+    }
     if (std::strcmp(command, "MTG1 HELLO") == 0) {
         if (receiving) abortTransfer();
         reply("MTG1 READY 1");
@@ -492,6 +510,7 @@ extern "C" void app_main(void) {
     // Native USB comes up FIRST. LCD bring-up runs on its own FreeRTOS task,
     // so a stalled QSPI panel cannot prevent a MTG1 HELLO response.
     setupSerial();
+    mtg_battery_start();
     const bool lcdTaskStarted = mtg_display_init();
     setupStorage();
     shownDeckCount = storedDeckCount();

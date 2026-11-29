@@ -26,6 +26,8 @@ jobs:
         run: g++ -std=c++17 -Wall -Wextra -Werror -I main tests/test_art_header.cpp -o /tmp/test_art_header && /tmp/test_art_header
       - name: Verify click-aligned rotary pulses
         run: g++ -std=c++17 -Wall -Wextra -Werror -I main tests/test_rotary.cpp -o /tmp/test_rotary && /tmp/test_rotary
+      - name: Verify diagnostic battery history and divider conversion
+        run: g++ -std=c++17 -Wall -Wextra -Werror -I main tests/test_battery.cpp -o /tmp/test_battery && /tmp/test_battery
       - name: Verify signed counter change accumulation and expiration
         run: g++ -std=c++17 -Wall -Wextra -Werror -I main tests/test_delta.cpp -o /tmp/test_delta && /tmp/test_delta
       - name: Verify continuous scroll geometry and touch row hit testing

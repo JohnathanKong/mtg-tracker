@@ -178,3 +178,28 @@ The firmware uses the same **MTG1** deck-sync protocol as the desktop app. It va
 ## Layered ornate UI artwork
 
 The HUD uses a professionally generated gold-and-emerald sprite pack in `assets/mtg_ornate_firmware_assets.zip` (13 independent RGBA layers). The firmware's build-time `tools/gen_ui_assets.py` validates and extracts exact-size sprites into `main/*.rgba` without resampling. No dragon art, counter values or sample text are baked into these assets; uploaded commander art and live counters remain separate. To change the skin, replace the ZIP with a matching asset pack. See `main/mtg_ui_geometry.h` for the fixed 360×360 safety bounds. The original code-generated line-art has been replaced by the image-generated artwork.
+
+
+### Battery diagnostic (GPIO1)
+
+The 1.8-inch knob's BATT_ADC is sampled every five seconds using calibrated
+ESP32-S3 ADC1 readings. The 10k/10k divider input voltage is an estimate, not
+confirmed cell voltage. No state-of-charge percentage is inferred yet. The
+existing battery plaque deliberately remains unchanged.
+
+After flashing, close Monitor Device and desktop sync. Use the S3 native USB
+COM port (replace COM5 with your actual port):
+
+```powershell
+.\tools\read-battery.ps1 -Port COM5
+```
+
+Collect a USB-connected baseline, unplug USB while keeping the device powered
+on its battery, wait at least a minute, then reconnect and run the command
+again. Repeat after normal battery use. The previous 30 minutes of samples
+are kept in RAM across USB disconnects, not across a full power loss or reset.
+The command prints and exports uptime, raw ADC, calibrated pin mV, and
+estimated divider input mV. A negative value means unavailable. The diagnostic
+also logs to UART0 with tag `mtg_battery`. Do not intentionally deep-discharge
+the battery. If the input stays near 5V when disconnected, the measured rail
+may be regulated and unsuitable for estimating state of charge.

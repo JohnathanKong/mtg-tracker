@@ -49,7 +49,7 @@ if(NOT MTG_STATUS_RESULT EQUAL 0)
 endif()
 
 idf_component_register(
-    SRCS "mtg_receiver.cpp" "mtg_display.cpp" "mtg_game.cpp"
+    SRCS "mtg_receiver.cpp" "mtg_display.cpp" "mtg_game.cpp" "mtg_battery.cpp"
     EMBED_FILES
         "ui_font_atlas.lz4"
         "hud_chrome.rgba"
@@ -78,6 +78,7 @@ idf_component_register(
         esp_driver_usb_serial_jtag
         esp_driver_spi
         esp_driver_gpio
+        esp_adc
         esp_driver_i2c
         nvs_flash
         esp_driver_ledc
