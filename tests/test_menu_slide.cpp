@@ -26,6 +26,17 @@ int main() {
             assert(screen[y*3+x]==(source<4?dashboard[source*3+x]:menu[(source-4)*3+x]));
         }
     }
+    int end=360;
+    int count=0;
+    while(end>0) {
+        const auto band=upwardBand(end,32);
+        assert(band.end==end && band.start<end && band.start>=0);
+        assert(band.end-band.start<=32);
+        if(count==0) assert(band.start==328);
+        end=band.start;
+        ++count;
+    }
+    assert(count==12 && end==0);
     assert(offset(kFirstMotionUs,1)<360);
     assert(offset(kFirstMotionUs,1)>0);
     assert(offset(0,1)==360 && offset(0,-1)==-360);

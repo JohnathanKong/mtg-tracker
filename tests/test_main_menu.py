@@ -39,6 +39,17 @@ class MainMenuTests(unittest.TestCase):
         self.assertNotIn("loadArtFor(",frame)
         self.assertNotIn("kMenuSlideFrames",code)
         self.assertIn("presentRows(gMenuTop,gMenuBottom)",code)
+    def test_vertical_transfer_order(self):
+        code=(ROOT/"main/mtg_display.cpp").read_text()
+        vertical=code.split("bool presentUpwardFrame()",1)[1].split("struct DirtyRows",1)[0]
+        self.assertIn("upwardBand(end,kRowsPerTransfer)",vertical)
+        self.assertIn("presentRows(band.start,band.end)",vertical)
+        self.assertIn("end=band.start",vertical)
+        self.assertEqual(code.count("if(!presentUpwardFrame()) break;"),1)
+        self.assertIn("if(!gNavSliding &&",code)
+        self.assertIn("const bool animate=!gNavSliding",code)
+        self.assertIn("const bool full=gNavSliding",code)
+        self.assertIn("prefetchMenuNeighbor(snapshot.game)",code)
     def test_menu_isolation(self):
         g=(ROOT/"main/mtg_game.cpp").read_text()
         preview=g.split("void previewDeck(",1)[1].split("void openMainMenu(",1)[0]

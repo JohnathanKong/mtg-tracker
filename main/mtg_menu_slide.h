@@ -55,6 +55,12 @@ inline void upward(uint16_t *dst,const uint16_t *outgoing,
                              remaining*sizeof(uint16_t));
     if(entering) std::memcpy(dst+remaining,incoming,entering*sizeof(uint16_t));
 }
+// LCD RAM is updated in strips, not atomically. An upward transition
+// must send the entering bottom edge first, not wipe down from the top.
+struct Band { int start,end; };
+constexpr Band upwardBand(int end,int maxRows) {
+    return {std::max(0,end-maxRows),end};
+}
 inline int offset(int64_t elapsedUs,int direction) {
     if(elapsedUs>=kDurationUs) return 0;
     if(elapsedUs<=0) return direction*kWidth;

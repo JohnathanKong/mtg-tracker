@@ -21,6 +21,10 @@ struct MtgMenuChoice {
     bool checked = false;
 };
 
+struct MtgDeckPreview {
+    char id[96]{},name[64]{};
+};
+
 struct MtgGameView {
     MtgScreen screen = MtgScreen::Dashboard;
     MtgCounter selected = MtgCounter::Life;
@@ -33,6 +37,7 @@ struct MtgGameView {
     int deckIndex = 0, deckCount = 0;
     bool menuSaved=false;
     int menuDirection=0; // Knob direction, including wraparound.
+    MtgDeckPreview menuNeighbors[2]{}; // Previous and next, read-only prefetch hints.
     char deckName[64]{};
     char commander[64]{};
     char deckId[96]{};

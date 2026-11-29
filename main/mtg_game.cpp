@@ -525,6 +525,16 @@ void previewDeck(int index,int direction=0) {
     std::snprintf(gView.commander,sizeof(gView.commander),"%s",deck.commander.c_str());
     gView.artworkRevision=gArtworkRevision;
     gView.menuSaved=hasSavedGame(deck.id);
+    for(int slot=0;slot<2;++slot) {
+        auto &hint=gView.menuNeighbors[slot];
+        hint=MtgDeckPreview{};
+        if(gDecks.size()>1) {
+            const int count=int(gDecks.size());
+            const auto &neighbor=gDecks[size_t((index+count+(slot?1:-1))%count)];
+            std::snprintf(hint.id,sizeof(hint.id),"%s",neighbor.id.c_str());
+            std::snprintf(hint.name,sizeof(hint.name),"%s",neighbor.name.c_str());
+        }
+    }
     gView.menuDirection=direction;
     gView.screen=MtgScreen::ChooseDeck;
     publish();
