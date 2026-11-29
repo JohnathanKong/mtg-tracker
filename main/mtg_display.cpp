@@ -990,7 +990,7 @@ void drawDashboard(const MtgGameView &view) {
     }
 
     if (!gHasArt)
-        atlasText({88, 72, 184, 19}, "SYNC ART", 0, kMuted);
+        atlasText({88, 79, 184, 14}, "SYNC ART", 0, kMuted);
 
     // LIFE / CASTS / TAX / COMMANDER DAMAGE are the fixed lettering
     // from the approved master, not newly placed labels across gold trim.
@@ -1067,40 +1067,54 @@ void drawArcEffect(int index,int x,int y,int size) {
     else if(index==1) drawArcIcon(x,y,mtg_icons::Icon::CitysBlessing,size);
     else drawArcCards(x,y,size);
 }
-void drawBatteryArc(int percent) {
-    // The right side of the arc is angled as in the approved reference.
-    constexpr float cx=235.0f,cy=31.0f,ang=0.36f;
-    const float c=std::cos(ang),s=std::sin(ang);
-    auto line=[&](float x,float y,float a,float b,uint8_t r,uint8_t g,uint8_t bl,float width) {
-        softStroke(cx+c*x-s*y,cy+s*x+c*y,cx+c*a-s*b,cy+s*a+c*b,width,r,g,bl);
-    };
-    line(-7,-4,7,-4,247,218,142,1.1f);line(7,-4,7,4,247,218,142,1.1f);
-    line(7,4,-7,4,247,218,142,1.1f);line(-7,4,-7,-4,247,218,142,1.1f);
-    line(8,-1,8,1,247,218,142,2.0f);
-    if(percent>=0) {
-        const int segments=std::clamp((percent+24)/25,0,4);
-        for(int i=0;i<segments;++i) line(-4.7f+i*2.9f,-2,-4.7f+i*2.9f,2,111,229,143,2.0f);
+void drawStatusInfinity(int x,int y,int size) {
+    // A horizontal infinity symbol, not a stack of cards. The native
+    // AA stroke matches the approved blue status icon.
+    constexpr int steps=32;
+    const float scale=float(size)/16.0f;
+    float px=x,py=y;
+    for(int i=0;i<=steps;++i) {
+        const float t=6.2831853f*float(i)/steps;
+        const float nx=x+7.0f*scale*std::sin(t);
+        const float ny=y+3.5f*scale*std::sin(2*t);
+        if(i) softStroke(px,py,nx,ny,1.5f*scale,105,204,245);
+        px=nx;py=ny;
     }
-    char label[8];
+}
+void drawBatteryFlat(int percent) {
+    constexpr int cx=231,cy=65;
+    const uint8_t r=247,g=231,b=189;
+    softStroke(cx-9,cy-5,cx+9,cy-5,1.1f,r,g,b);
+    softStroke(cx+9,cy-5,cx+9,cy+5,1.1f,r,g,b);
+    softStroke(cx+9,cy+5,cx-9,cy+5,1.1f,r,g,b);
+    softStroke(cx-9,cy+5,cx-9,cy-5,1.1f,r,g,b);
+    softStroke(cx+11,cy-1,cx+11,cy+1,1.8f,r,g,b);
+    if(percent>=0) {
+        const int fill=16*std::clamp(percent,0,100)/100;
+        if(fill>0) fillRect(cx-8,cy-3,fill,6,color(111,229,143));
+    }
+    char label[12];
     if(percent<0) std::snprintf(label,sizeof(label),"--%%");
     else std::snprintf(label,sizeof(label),"%d%%",std::clamp(percent,0,100));
-    aaText({246,34,27,14},label,FreeSerif24pt7b,9,kIvory);
+    aaText({246,57,37,16},label,FreeSans18pt7b,11,kIvory);
 }
 void drawStatusArc(const MtgGameView &view) {
-    assetBlit(statusArcAsset,0,0,360,mtg_ui::kStatusArcHeight);
-    constexpr int cx[3]={86,101,117},cy[3]={51,41,33};
-    // Only active binary effects are visible in their fixed arc positions.
-    for(int i=0;i<3;++i)
-        if(view.activeEffects&(1u<<i)) drawArcEffect(i,cx[i],cy[i],12);
-    if(!view.activeEffects) {
-        softStroke(96,39,101,43,1.25f,247,218,142);
-        softStroke(101,43,106,39,1.25f,247,218,142);
-    }
+    // Preserve the original screen rim and uploaded art: only this small
+    // flat strip is composited. Its pixels come from the approved mockup.
+    constexpr auto r=mtg_ui::kStatusBar;
+    assetBlit(statusArcAsset,r.x,r.y,r.w,r.h);
+    constexpr int cy=65;
+    if(view.activeEffects&2u) drawArcIcon(87,cy,mtg_icons::Icon::CitysBlessing,14);
+    if(view.activeEffects&4u) drawStatusInfinity(109,cy,15);
+    if(view.activeEffects&1u) drawArcCrown(132,cy,14);
+    // Fixed separators, same baseline for every symbol and the clock.
+    softStroke(147,57,147,73,1.0f,217,188,117);
+    softStroke(213,57,213,73,1.0f,217,188,117);
     char clock[24];
     if(view.clockMinute<0) std::snprintf(clock,sizeof(clock),"--:--");
     else std::snprintf(clock,sizeof(clock),"%02d:%02d",view.clockMinute/60,view.clockMinute%60);
-    aaText({157,12,46,16},clock,FreeSerif24pt7b,12,kIvory);
-    drawBatteryArc(view.batteryPercent);
+    aaText({152,55,56,20},clock,FreeSerif24pt7b,16,kIvory);
+    drawBatteryFlat(view.batteryPercent);
 }
 void drawQuickEffects(const MtgGameView &view) {
     // Functional provisional panel only; its own art will be approved

@@ -1,14 +1,13 @@
-# Approved top arc
+# Approved flat top information bar
 
-The status arc is a separate native 360 x 72 RGBA asset extracted from the
-approved image reference. The sample clock, battery and effect symbols are
-removed; dynamic values and small status icons are composited by the firmware.
-The main HUD and Edit Counters asset packs have not been modified.
+The previous curved strip is replaced by a separate native 222 x 25 RGBA asset
+extracted from the approved flat bar close-up. The sample icons and time are
+removed so live values can be drawn on a shared horizontal baseline. The
+original circular rim, uploaded commander artwork, main HUD and Edit Counters
+asset packs are unchanged. The adjustment badge moves above the strip.
 
-Three built-in effects are persisted per deck, reset for a new game, and toggled
-from a downward swipe beginning on the left arc. The panel is a functional
-provisional UI, not the final artwork. Emblem definitions and icon synchronization
-will be a separate implementation. The battery field intentionally shows an
-unknown value until a battery-specific measurement is validated on hardware.
-The local clock is synchronized through the optional MTG1 TIME capability; it
-does not imply a battery-backed RTC or automatic timezone/DST tracking.
+The entire bar accepts a downward swipe into Game Effects. Taps and incomplete
+gestures starting on the bar are consumed, never opening deck selection.
+No arrow or chevron appears on the dashboard. The existing provisional effects
+panel and desktop clock synchronization are unchanged. Battery remains unknown
+until hardware measurement is verified; custom emblems are not implemented.

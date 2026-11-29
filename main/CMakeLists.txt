@@ -35,7 +35,7 @@ if(NOT MTG_EDITOR_RESULT EQUAL 0)
 endif()
 message(STATUS "${MTG_EDITOR_OUTPUT}")
 
-# The top status arc uses a separately extracted layer of the approved art.
+# The flat top status strip uses separately extracted approved artwork.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_LIST_DIR}/../assets/status_arc.rgba.zlib"
     "${CMAKE_CURRENT_LIST_DIR}/../tools/gen_status_arc.py")

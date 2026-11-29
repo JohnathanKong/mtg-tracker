@@ -857,6 +857,8 @@ void tap(int x, int y) {
         return;
     }
 
+    // The status bar is a gesture-only region, never a deck picker.
+    if (mtg_ui::statusPullAt(x,y)) return;
     if (y < 94) {
         gView.screen = MtgScreen::ChooseDeck;
     } else if (const int control = mtg_ui::damageControlAt(x,y); control!=0) {
@@ -1060,9 +1062,13 @@ void task(void *) {
             const int dx = touchX - startX;
             const int dy = touchY - startY;
             if (gView.screen==MtgScreen::Dashboard &&
-                mtg_ui::statusPullGesture(startX,startY,dx,dy)) {
-                gView.screen=MtgScreen::StatusPanel;
-                publish();
+                mtg_ui::statusPullAt(startX,startY)) {
+                // Consume ALL gestures originating on the bar. Short drags
+                // and taps cannot leak into the artwork/deck selection.
+                if (mtg_ui::statusPullGesture(startX,startY,dx,dy)) {
+                    gView.screen=MtgScreen::StatusPanel;
+                    publish();
+                }
             } else if (gView.screen==MtgScreen::StatusPanel && dy<=-28 &&
                        std::abs(dx)<-dy) {
                 gView.screen=MtgScreen::Dashboard;
