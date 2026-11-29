@@ -248,3 +248,6 @@ Removing an emblem from a synced deck drops its saved active state.
 No changes to approved menu/dashboard assets, counter geometry or
 existing carousel/navigation animation. Icon files share the existing
 SPIFFS storage budget and unused content-addressed files are retained.
+
+### Maintenance audit
+Removed the unreachable reset dialog and obsolete editor/standalone icon embeddings (original source artwork is retained). The game task exclusively owns live state and publishes directly through the display's snapshot lock. Deck IDs now retain all 128 protocol bytes. Shared CRC helpers keep streamed transfer, artwork, and save-key calculations identical. New library commits verify referenced icon bytes; existing libraries still open if an icon file is damaged. Failed NVS writes retain dirty state and retry on the normal save interval rather than every input tick. USB reads are batched without changing MTG1 acknowledgments.

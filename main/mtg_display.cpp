@@ -55,14 +55,14 @@ uint16_t *gFrame = nullptr;     // 360x360 RGB565 in PSRAM
 uint16_t *gBackdrop = nullptr;  // cached art + ornate chrome (speeds up dial updates)
 uint16_t *gEditBase = nullptr;  // cached full-screen editor, excluding scrolling rows
 bool gEditBaseValid = false;
-char gBackdropDeck[96]{};
+char gBackdropDeck[mtg_protocol::kMaxTextBytes+1]{};
 uint32_t gBackdropRevision = 0;
 bool gBackdropValid = false;
-uint16_t *gDmaStrip = nullptr;  // 360x16 RGB565 in DMA-capable internal RAM
+uint16_t *gDmaStrip = nullptr;  // 360x32 RGB565 in DMA-capable internal RAM
 uint16_t *gArt = nullptr;       // native 360x360 RGB565 user-supplied commander art
 uint8_t *gFontRaw = nullptr;    // unpacked 4-bit AA glyph atlas, PSRAM
 bool gAaReady = false;
-char gLoadedArtId[96] = {};
+char gLoadedArtId[mtg_protocol::kMaxTextBytes+1] = {};
 uint32_t gLoadedArtRevision = 0;
 bool gHasArt = false;
 // All transparent assets are generated once at native display dimensions.
@@ -88,7 +88,7 @@ bool gNavSliding=false;
 int64_t gNavStartedUs=0;
 int gNavLastMoved=0;
 struct MenuContentKey {
-    char id[96]{},name[64]{};
+    char id[mtg_protocol::kMaxTextBytes+1]{},name[64]{};
     uint32_t revision=0;
     int deckCount=0;
     bool valid=false;
@@ -117,13 +117,8 @@ extern "C" const uint8_t brassAsset[] asm("_binary_counter_brass_rgba_start");
 extern "C" const uint8_t tealSelectedAsset[] asm("_binary_counter_teal_selected_rgba_start");
 extern "C" const uint8_t brassSelectedAsset[] asm("_binary_counter_brass_selected_rgba_start");
 extern "C" const uint8_t pencilAsset[] asm("_binary_pencil_rgba_start");
-extern "C" const uint8_t editorAsset[] asm("_binary_editor_rgba_start");
-extern "C" const uint8_t editorRowChecked[] asm("_binary_editor_row_checked_rgba_start");
-extern "C" const uint8_t editorRowUnchecked[] asm("_binary_editor_row_unchecked_rgba_start");
 extern "C" const uint8_t checkboxChecked[] asm("_binary_checkbox_checked_rgba_start");
 extern "C" const uint8_t checkboxUnchecked[] asm("_binary_checkbox_unchecked_rgba_start");
-extern "C" const uint8_t poisonAsset[] asm("_binary_icon_poison_rgba_start");
-extern "C" const uint8_t experienceAsset[] asm("_binary_icon_experience_rgba_start");
 // Dedicated editor artwork, independent of the locked dashboard asset pack.
 extern "C" const uint8_t fullEditorAsset[] asm("_binary_full_editor_rgba_start");
 extern "C" const uint8_t fullEditorRow[] asm("_binary_full_editor_row_rgba_start");
@@ -279,16 +274,6 @@ bool initAaFonts() {
     return gAaReady;
 }
 
-uint32_t crcDeckId(const char *s) {
-    uint32_t crc = 0xFFFFFFFFu;
-    for (; *s; ++s) {
-        crc ^= static_cast<uint8_t>(*s);
-        for (int b = 0; b < 8; ++b)
-            crc = (crc >> 1) ^ ((crc & 1) ? 0xEDB88320u : 0u);
-    }
-    return crc ^ 0xFFFFFFFFu;
-}
-
 void loadArtFor(const MtgGameView &view) {
     if (std::strcmp(gLoadedArtId, view.deckId) == 0 &&
         gLoadedArtRevision == view.artworkRevision) return;
@@ -298,7 +283,7 @@ void loadArtFor(const MtgGameView &view) {
     if (!gArt || !view.deckId[0]) return;
     char path[48];
     std::snprintf(path, sizeof(path), "/mtg/a%08lX.rgb",
-                  static_cast<unsigned long>(crcDeckId(view.deckId)));
+                  static_cast<unsigned long>(mtg_protocol::textCrc(view.deckId)));
     FILE *file = std::fopen(path, "rb");
     if (!file) {
         ESP_LOGW(kTag, "Commander artwork missing for deck '%s': %s (sync art from desktop)",
@@ -603,16 +588,6 @@ void drawHeroArt() {
     }
 
 }
-void drawPagination(int current, int total, int y) {
-    if (total <= 1) return;
-    const int visible = std::min(total, 7);
-    const int start = 180 - (visible - 1) * 10 / 2;
-    for (int n = 0; n < visible; ++n) {
-        const int cx = start + n * 10;
-        fillRound(cx - 3, y, 6, 6, 3,
-                  n == current ? kGold : color(85, 92, 103));
-    }
-}
 // Antialias by integrating sixteen subpixel samples from the larger bundled
 // GFX glyphs. Labels are downsampled from 18pt shapes rather than rendering
 // jagged 5x7 uppercase blocks or stretching small text.
@@ -814,13 +789,7 @@ const uint8_t *uploadedPixels(uint32_t ref) {
         std::fgetc(file)==EOF;
     std::fclose(file);
     if(!complete) return nullptr;
-    uint32_t crc=0xFFFFFFFFu;
-    for(size_t i=0;i<mtg_protocol::kIconBytes;++i) {
-        crc^=slot->pixels[i];
-        for(int bit=0;bit<8;++bit)
-            crc=(crc>>1)^((crc&1u)?0xEDB88320u:0u);
-    }
-    slot->valid=(crc^0xFFFFFFFFu)==ref;
+    slot->valid=mtg_protocol::crc32(slot->pixels,mtg_protocol::kIconBytes)==ref;
     return slot->valid?slot->pixels:nullptr;
 }
 bool drawUploadedIcon(int x,int y,uint32_t ref,int size=24) {
@@ -1249,7 +1218,7 @@ bool readMenuArt(const MtgGameView &view,uint16_t *dst) {
     if(!view.deckId[0]) return false;
     char path[48];
     std::snprintf(path,sizeof(path),"/mtg/a%08lX.rgb",
-        static_cast<unsigned long>(crcDeckId(view.deckId)));
+        static_cast<unsigned long>(mtg_protocol::textCrc(view.deckId)));
     FILE *file=std::fopen(path,"rb");
     if(!file) return false;
     bool valid=std::fseek(file,0,SEEK_END)==0 &&
@@ -1421,17 +1390,6 @@ void drawDashboard(const MtgGameView &view) {
         chromePanel(58, 132, 244, 103, 16, kGold, kSurface);
         aaText({72, 147, 216, 32}, "NO DECKS", FreeSans18pt7b, 24, kIvory);
         aaText({68, 188, 224, 24}, "SYNC FROM DESKTOP", FreeSans18pt7b, 13, kTeal);
-        return;
-    }
-
-    if (view.screen == MtgScreen::ConfirmReset) {
-        chromePanel(45, 110, 270, 164, 17, kGold, kBg);
-        aaText({64, 126, 232, 32}, "NEW GAME?", FreeSans18pt7b, 22, kGold);
-        aaText({56, 162, 248, 25}, "RESET ALL COUNTERS", FreeSans18pt7b, 12, kIvory);
-        chromePanel(73, 196, 102, 51, 11, kGold, kGoldDim);
-        chromePanel(184, 196, 102, 51, 11, kTeal, kSurface);
-        aaText({78, 204, 92, 33}, "RESET", FreeSans18pt7b, 15, kIvory);
-        aaText({189, 204, 92, 33}, "CANCEL", FreeSans18pt7b, 15, kIvory);
         return;
     }
 
@@ -1675,31 +1633,28 @@ void bottomFromBackdrop() {
         std::memcpy(gFrame+pos,gBackdrop+pos,size_t(width)*2u);
     }
 }
-void drawBottomPair(const MtgGameView &view, int shift) {
-    if (view.tileCount > 0)
+void drawBottomPair(const MtgTile *tiles,int count,int shift) {
+    if(count>0)
         drawCachedCounter(mtg_ui::kOptionalLeft.x+shift,
-                         mtg_ui::kOptionalLeft.y,view.tiles[0],0);
-    if (view.tileCount > 1)
+                         mtg_ui::kOptionalLeft.y,tiles[0],0);
+    if(count>1)
         drawCachedCounter(mtg_ui::kOptionalRight.x+shift,
-                         mtg_ui::kOptionalRight.y,view.tiles[1],1);
+                         mtg_ui::kOptionalRight.y,tiles[1],1);
 }
-// Render the carousel at its *actual finger position*. Both pages are
-// clipped inside the fixed counter viewport, so they cannot escape the circle
-// or cover the in-row Edit pencil.
-void drawBottomFingerDrag(const MtgGameView &view,int offset) {
+// Keep the carousel's exact motion and clipping. Pass the two visible
+// tiles directly rather than constructing full game snapshots on the stack.
+void drawBottomFingerDrag(const MtgGameView &view,int offset,
+                          const MtgGameView *neighbor=nullptr) {
     if (!gBackdrop) return;
+    const auto &adjacent=neighbor?*neighbor:view;
     bottomFromBackdrop();
     gCounterClip=true;
     gClipLeft=mtg_ui::kCarouselLeft;gClipRight=mtg_ui::kCarouselRight;
     gClipTop=mtg_ui::kCarouselTop;gClipBottom=mtg_ui::kCarouselBottom;
-    drawBottomPair(view,offset);
-    if (view.dragTargetPage>=0 && view.dragTileCount>0 && offset!=0) {
-        MtgGameView neighbor{};
-        neighbor.tileCount=view.dragTileCount;
-        for (int i=0;i<view.dragTileCount && i<2;++i)
-            neighbor.tiles[i]=view.dragTiles[i];
-        drawBottomPair(neighbor,offset+(offset<0?mtg_ui::kCarouselTravel:-mtg_ui::kCarouselTravel));
-    }
+    drawBottomPair(view.tiles,view.tileCount,offset);
+    if(adjacent.dragTargetPage>=0 && adjacent.dragTileCount>0 && offset!=0)
+        drawBottomPair(adjacent.dragTiles,adjacent.dragTileCount,
+            offset+(offset<0?mtg_ui::kCarouselTravel:-mtg_ui::kCarouselTravel));
     gCounterClip=false;
 }
 void drawBottomTransition(const MtgGameView &before,
@@ -1718,8 +1673,8 @@ void drawBottomTransition(const MtgGameView &before,
     gCounterClip=true;
     gClipLeft=mtg_ui::kCarouselLeft;gClipRight=mtg_ui::kCarouselRight;
     gClipTop=mtg_ui::kCarouselTop;gClipBottom=mtg_ui::kCarouselBottom;
-    drawBottomPair(before,-dir*moved);
-    drawBottomPair(after,dir*(travel-moved));
+    drawBottomPair(before.tiles,before.tileCount,-dir*moved);
+    drawBottomPair(after.tiles,after.tileCount,dir*(travel-moved));
     gCounterClip=false;
 }
 void drawBottomSettled(const MtgGameView &view) {
@@ -1740,7 +1695,7 @@ void redrawBottomPulse(const MtgGameView &view) {
     gCounterClip=true;
     gClipLeft=mtg_ui::kCarouselLeft;gClipRight=mtg_ui::kCarouselRight;
     gClipTop=mtg_ui::kCarouselTop;gClipBottom=mtg_ui::kCarouselBottom;
-    drawBottomPair(view,0);
+    drawBottomPair(view.tiles,view.tileCount,0);
     gCounterClip=false;
 }
 
@@ -2125,6 +2080,15 @@ void displayTask(void *) {
         taskEXIT_CRITICAL(&gStatusLock);
 
         const bool changed = !hadFrame || snapshot.generation != drawnGeneration;
+        if(snapshot.gameMode && (!hadFrame ||
+            snapshot.game.artworkRevision!=previous.game.artworkRevision)) {
+            // A failed icon read may have been repaired by synchronization.
+            // Keep good content-addressed pixels but invalidate fallback
+            // sprites so they cannot conceal the newly restored image.
+            for(auto &icon:gUploadedIcons) if(!icon.valid) icon.ref=0;
+            for(auto &sprite:gCounterSprites) if(sprite.customIcon) sprite.valid=false;
+            for(auto &sprite:gEditorSprites) if(sprite.customIcon) sprite.valid=false;
+        }
         // Independent menu path: battery-only updates do not redraw it.
         // A new detent replaces an in-flight animation instead of queueing
         // ten complete frame transfers for each intermediate deck.
@@ -2363,11 +2327,8 @@ void displayTask(void *) {
             else if (gBottomAnimation == BottomAnimation::SnapBack) {
                 // Live values remain current even if the dial is turned
                 // during a rejected swipe; retain the old neighbor only.
-                MtgGameView live=gSlideFromGame;
-                live.tileCount=snapshot.game.tileCount;
-                for(int i=0;i<live.tileCount && i<4;++i) live.tiles[i]=snapshot.game.tiles[i];
-                drawBottomFingerDrag(live,int(float(gSnapFromOffset)*
-                    (1.0f-mtg_menu_slide::ease(gAnimationProgress))));
+                drawBottomFingerDrag(snapshot.game,int(float(gSnapFromOffset)*
+                    (1.0f-mtg_menu_slide::ease(gAnimationProgress))),&gSlideFromGame);
             } else if(bottomOnly && gBottomAnimation==BottomAnimation::Pulse)
                 redrawBottomPulse(snapshot.game);
             if (damageMoving && !damageOnly) drawDamageStrip(snapshot.game);
@@ -2423,11 +2384,8 @@ void displayTask(void *) {
             } else if (gBottomAnimation == BottomAnimation::Slide)
                 drawBottomTransition(gSlideFromGame,gSlideToGame,gAnimationProgress);
             else if (gBottomAnimation == BottomAnimation::SnapBack) {
-                MtgGameView live=gSlideFromGame;
-                live.tileCount=snapshot.game.tileCount;
-                for(int i=0;i<live.tileCount && i<4;++i) live.tiles[i]=snapshot.game.tiles[i];
-                drawBottomFingerDrag(live,int(float(gSnapFromOffset)*
-                    (1.0f-mtg_menu_slide::ease(gAnimationProgress))));
+                drawBottomFingerDrag(snapshot.game,int(float(gSnapFromOffset)*
+                    (1.0f-mtg_menu_slide::ease(gAnimationProgress))),&gSlideFromGame);
             } else
                 redrawBottomPulse(snapshot.game);
             if (!presentRows(mtg_ui::kCarouselTop,mtg_ui::kCarouselBottom+1)) {

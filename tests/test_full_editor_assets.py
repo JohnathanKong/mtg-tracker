@@ -37,7 +37,12 @@ class FullEditorTests(unittest.TestCase):
             self.assertIn(f'_binary_{name}_rgba_start',display)
         self.assertIn("drawFullEditor(view);",display)
         self.assertIn("if (a.screen != b.screen) return DirtyRows::full();",display)
-        self.assertIn("drawTrackerIcon(kIconX,y+2,view.choices[i].icon)",display)
+        # The row is rasterized once at its native position, then clipped
+        # and translated through the same cached-sprite path as the counters.
+        rows=display.split("void drawEditDynamic(",1)[1].split("void drawFullEditor(",1)[0]
+        self.assertIn("drawTrackerIcon(x+kIconX-kListLeft,rowY+2,choice.icon,choice.customIcon)",rows)
+        self.assertIn("drawCachedSprite(gEditorSprites",rows)
+        self.assertIn("gClipTop=kViewportTop;gClipBottom=kViewportBottom-1",rows)
 
 if __name__=="__main__":
     unittest.main()

@@ -142,14 +142,17 @@ class EmbeddedUiTests(unittest.TestCase):
         names = (
             "hud_chrome", "player_normal", "player_selected",
             "counter_teal", "counter_brass", "counter_teal_selected",
-            "counter_brass_selected", "pencil", "editor",
-            "editor_row_checked", "editor_row_unchecked",
-            "checkbox_checked", "checkbox_unchecked", "icon_poison", "icon_experience",
+            "counter_brass_selected", "pencil",
+            "checkbox_checked", "checkbox_unchecked",
         )
         for name in names:
             self.assertIn(f'"{name}.rgba"', cmake)
             self.assertIn(f'_binary_{name}_rgba_start', source)
             self.assertNotIn(f'_binary_generated_{name}_rgba_start', source)
+        for retired in ("editor","editor_row_checked","editor_row_unchecked",
+                        "icon_poison","icon_experience"):
+            self.assertNotIn(f'"{retired}.rgba"',cmake)
+            self.assertNotIn(f'_binary_{retired}_rgba_start',source)
 
     def test_tracker_icons(self):
         import re

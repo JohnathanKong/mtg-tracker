@@ -9,6 +9,11 @@ using mtg_protocol::ArtworkHeaderResult;
 
 int main() {
     ArtworkHeader header;
+    const char *check="123456789";
+    assert(mtg_protocol::textCrc(check)==0xCBF43926u);
+    const auto *data=reinterpret_cast<const uint8_t *>(check);
+    const auto first=mtg_protocol::updateCrc(0xFFFFFFFFu,data,4);
+    assert((mtg_protocol::updateCrc(first,data+4,5)^0xFFFFFFFFu)==0xCBF43926u);
     assert(mtg_protocol::parseArtworkHeader(
         "MTG1 ART A1B2C3D4 259200 0123ABCD", header) == ArtworkHeaderResult::Ok);
     assert(std::strcmp(header.id, "A1B2C3D4") == 0);

@@ -2,10 +2,11 @@
 #include <cstdint>
 #include "mtg_icon_ids.h"
 #include "mtg_scroll.h"
+#include "mtg_protocol.h"
 
 // Life and commander damage are permanent. Casts and Deaths are optional
 // bottom trackers, paginated two at a time.
-enum class MtgScreen : uint8_t { Dashboard, ChooseDeck, ConfirmReset, EditCounters, StatusPanel };
+enum class MtgScreen : uint8_t { Dashboard, ChooseDeck, EditCounters, StatusPanel };
 enum class MtgCounter : uint8_t { Life, Poison, Rad, Damage, Casts, Deaths, Dynamic, CommanderDamage };
 
 struct MtgTile {
@@ -34,7 +35,7 @@ struct MtgEffectBadge {
 };
 
 struct MtgDeckPreview {
-    char id[96]{},name[64]{};
+    char id[mtg_protocol::kMaxTextBytes+1]{},name[64]{};
 };
 
 struct MtgGameView {
@@ -56,7 +57,7 @@ struct MtgGameView {
     MtgDeckPreview menuNeighbors[2]{}; // Previous and next, read-only prefetch hints.
     char deckName[64]{};
     char commander[64]{};
-    char deckId[96]{};
+    char deckId[mtg_protocol::kMaxTextBytes+1]{};
     bool hasArtwork = false;
     uint32_t artworkRevision = 0;
 
@@ -96,4 +97,3 @@ struct MtgGameView {
 
 void mtg_game_start();
 void mtg_game_reload_decks(); // Notify after verified profile and artwork sync
-void mtg_game_view(MtgGameView &output);

@@ -32,7 +32,6 @@
 #include "esp_timer.h"
 #include "driver/i2c_master.h"
 #include "esp_log.h"
-#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
@@ -128,7 +127,6 @@ struct SavedOpponentDamage {
 MtgGameView gView;
 mtg_emblems::Saved gActiveEmblems;
 mtg_delta::Burst gDelta;
-portMUX_TYPE gViewLock = portMUX_INITIALIZER_UNLOCKED;
 QueueHandle_t gRotaryEvents = nullptr;
 // Read GPIO7/8 at 2 ms cadence. Dispatch only AFTER a stable pulse release,
 // close to the mechanical click, rather than as the contact first closes.
@@ -143,13 +141,7 @@ i2c_master_bus_handle_t gI2c = nullptr;
 i2c_master_dev_handle_t gTouch = nullptr;
 
 uint32_t crcId(const std::string &id) {
-    uint32_t crc = 0xFFFFFFFFu;
-    for (unsigned char c : id) {
-        crc ^= c;
-        for (int bit = 0; bit < 8; ++bit)
-            crc = (crc >> 1) ^ ((crc & 1) ? 0xEDB88320u : 0u);
-    }
-    return crc ^ 0xFFFFFFFFu;
+    return mtg_protocol::textCrc(id.c_str());
 }
 void nvsKey(char key[16], const std::string &id) {
     std::snprintf(key, 16, "d%08lx",
@@ -390,7 +382,12 @@ void writeState() {
     if (gDecks.empty() || gActiveDeckIndex < 0 ||
         gActiveDeckIndex >= int(gDecks.size())) return;
     nvs_handle_t handle;
-    if (nvs_open("mtg_game", NVS_READWRITE, &handle) != ESP_OK) return;
+    const auto opened=nvs_open("mtg_game",NVS_READWRITE,&handle);
+    if(opened!=ESP_OK) {
+        ESP_LOGW(kTag,"Cannot open game save: %s",esp_err_to_name(opened));
+        gLastChange=esp_timer_get_time();
+        return;
+    }
     char key[16];
     nvsKey(key, gDecks[size_t(gActiveDeckIndex)].id);
     const Saved save{0x4D544731, gView.life, gView.poison, gView.rad,
@@ -440,7 +437,12 @@ void writeState() {
     if (err == ESP_OK) err = nvs_commit(handle);
     nvs_close(handle);
     if (err == ESP_OK) gDirty = false;
-    else ESP_LOGW(kTag, "Save state failed: %s", esp_err_to_name(err));
+    else {
+        ESP_LOGW(kTag, "Save state failed: %s", esp_err_to_name(err));
+        // Preserve dirty data but avoid retrying a full/broken NVS every
+        // 10ms and stalling touch input with repeated flash operations.
+        gLastChange=esp_timer_get_time();
+    }
 }
 
 void loadState(const std::string &id) {
@@ -580,11 +582,9 @@ void publish() {
     gView.deltaValue=gDelta.net;
     refreshCounterView();
     refreshEffectView();
-    MtgGameView snapshot = gView;
-    taskENTER_CRITICAL(&gViewLock);
-    gView = snapshot;
-    taskEXIT_CRITICAL(&gViewLock);
-    mtg_display_showGame(snapshot);
+    // gView belongs exclusively to the game task. The display API
+    // performs its own locked snapshot copy; no second lock or stack copy.
+    mtg_display_showGame(gView);
 }
 
 // Previewing is read-only: deck ID/name/artwork may change without touching
@@ -681,7 +681,7 @@ bool loadDecksFromFlash() {
     if (!file) return false;
     std::fseek(file, 0, SEEK_END);
     const long length = std::ftell(file);
-    if (length <= 0 || length > 65536) { std::fclose(file); return false; }
+    if (length <= 0 || length > long(mtg_protocol::kMaxLibraryBytes)) { std::fclose(file); return false; }
     std::rewind(file);
     std::string bytes(size_t(length), '\0');
     const size_t read = std::fread(bytes.data(), 1, bytes.size(), file);
@@ -769,7 +769,7 @@ bool loadDecksFromFlash() {
     if (target.empty()) {
         nvs_handle_t handle;
         if (nvs_open("mtg_game", NVS_READONLY, &handle) == ESP_OK) {
-            char buffer[128]{};
+            char buffer[mtg_protocol::kMaxTextBytes+1]{};
             size_t size = sizeof(buffer);
             if (nvs_get_str(handle, "active", buffer, &size) == ESP_OK) target = buffer;
             nvs_close(handle);
@@ -962,12 +962,7 @@ void tap(int x, int y) {
             else if(gActiveDeckIndex>=0 && gActiveDeckIndex<int(gDecks.size())) {
                 const auto &emblems=gDecks[size_t(gActiveDeckIndex)].emblems;
                 if(i-3>=int(emblems.size())) return;
-                // Purge removed definitions before toggling; reordering and
-                // renaming do not affect an existing emblem's saved identity.
-                gActiveEmblems.retain([&](uint32_t hash) {
-                    return std::any_of(emblems.begin(),emblems.end(),[&](const CounterDef &e){
-                        return crcId(e.id)==hash;});
-                });
+                // loadState already purges removed IDs; IDs survive renames.
                 gActiveEmblems.toggle(crcId(emblems[size_t(i-3)].id));
             }
             gDirty=true;
@@ -1413,8 +1408,3 @@ void mtg_game_start() {
 
 void mtg_game_reload_decks() { gReloadPending.store(true); }
 
-void mtg_game_view(MtgGameView &output) {
-    taskENTER_CRITICAL(&gViewLock);
-    output = gView;
-    taskEXIT_CRITICAL(&gViewLock);
-}

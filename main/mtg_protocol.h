@@ -12,6 +12,24 @@ namespace mtg_protocol {
 
 constexpr std::size_t kArtworkBytes = 360u * 360u * 2u;
 constexpr std::size_t kIconBytes = 24u * 24u * 4u;
+constexpr std::size_t kMaxTextBytes = 128;
+constexpr std::size_t kMaxLibraryBytes = 65536;
+
+// Same CRC-32/ISO-HDLC for deck filenames, save keys and streamed bytes.
+inline uint32_t updateCrc(uint32_t crc,const uint8_t *data,std::size_t size) {
+    for(std::size_t i=0;i<size;++i) {
+        crc^=data[i];
+        for(int bit=0;bit<8;++bit)
+            crc=(crc>>1)^((crc&1u)?0xEDB88320u:0u);
+    }
+    return crc;
+}
+inline uint32_t crc32(const uint8_t *data,std::size_t size) {
+    return updateCrc(0xFFFFFFFFu,data,size)^0xFFFFFFFFu;
+}
+inline uint32_t textCrc(const char *text) {
+    return crc32(reinterpret_cast<const uint8_t *>(text),std::strlen(text));
+}
 
 enum class ArtworkHeaderResult { Ok, Invalid, WrongSize };
 

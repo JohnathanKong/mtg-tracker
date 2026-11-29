@@ -30,7 +30,7 @@ namespace {
 // The knob exposes its ESP32-S3 on the built-in USB Serial/JTAG interface.
 // Its USB-C reverse orientation connects a separate classic ESP32 UART bridge.
 // Do NOT use UART0 for MTG1 sync: that is not the S3 COM port.
-constexpr size_t kMaxPayload = 65536;
+constexpr size_t kMaxPayload = mtg_protocol::kMaxLibraryBytes;
 constexpr size_t kMaxChunk = 1024;
 constexpr size_t kMaxLine = 95;
 constexpr int64_t kIdleTimeoutUs = 15000000;
@@ -76,15 +76,6 @@ void replyError(const char *reason) {
     reply(output);
 }
 
-uint32_t accumulateCrc(uint32_t crc, const uint8_t *data, size_t size) {
-    for (size_t i = 0; i < size; ++i) {
-        crc ^= data[i];
-        for (int bit = 0; bit < 8; ++bit)
-            crc = (crc >> 1) ^ ((crc & 1u) ? 0xEDB88320u : 0u);
-    }
-    return crc;
-}
-
 bool exists(const char *path) {
     FILE *file = std::fopen(path, "rb");
     if (!file) return false;
@@ -116,25 +107,36 @@ void abortTransfer() {
 bool validText(const cJSON *value, bool allowEmpty = false) {
     if (!cJSON_IsString(value) || !value->valuestring) return false;
     size_t length = std::strlen(value->valuestring);
-    return length <= 128 && (allowEmpty || length > 0);
+    return length <= mtg_protocol::kMaxTextBytes && (allowEmpty || length > 0);
 }
 
-bool validIcon(const cJSON *entry,bool required) {
+bool validIcon(const cJSON *entry,bool required,bool verifyFile) {
     const cJSON *icon=cJSON_GetObjectItemCaseSensitive(entry,"iconRef");
     if(!icon) return !required;
     if(!cJSON_IsString(icon)) return false;
     const auto ref=mtg_protocol::iconReference(icon->valuestring);
     if(!ref) return false;
+    // Existing metadata remains readable if an icon is lost or damaged.
+    // Only a new commit must prove that every referenced file is intact.
+    if(!verifyFile) return true;
     char path[40];mtg_protocol::iconPath(path,ref);
     FILE *file=std::fopen(path,"rb");
     if(!file) return false;
-    const bool valid=std::fseek(file,0,SEEK_END)==0 &&
-        std::ftell(file)==long(mtg_protocol::kIconBytes);
+    uint8_t buf[256];
+    size_t size=0,n=0;
+    uint32_t crc=0xFFFFFFFFu;
+    while((n=std::fread(buf,1,sizeof(buf),file))>0) {
+        size+=n;
+        if(size>mtg_protocol::kIconBytes) break;
+        crc=mtg_protocol::updateCrc(crc,buf,n);
+    }
+    const bool valid=!std::ferror(file) && size==mtg_protocol::kIconBytes &&
+        (crc^0xFFFFFFFFu)==ref;
     std::fclose(file);
     return valid;
 }
 
-bool validateDocument(const char *content, size_t size, int &deckCount) {
+bool validateDocument(const char *content,size_t size,int &deckCount,bool verifyIcons=false) {
     // The payload is not guaranteed to be NUL-terminated.
     cJSON *root = cJSON_ParseWithLength(content, size);
     if (!root) return false;
@@ -191,7 +193,7 @@ bool validateDocument(const char *content, size_t size, int &deckCount) {
                 if (!cJSON_IsObject(entry) ||
                     !validText(cJSON_GetObjectItemCaseSensitive(entry, "id")) ||
                     !validText(cJSON_GetObjectItemCaseSensitive(entry, "label")) ||
-                    !validIcon(entry,false)) {
+                    !validIcon(entry,false,verifyIcons)) {
                     valid = false; break;
                 }
             }
@@ -204,7 +206,7 @@ bool validateDocument(const char *content, size_t size, int &deckCount) {
                 if(!cJSON_IsObject(entry) ||
                    !validText(cJSON_GetObjectItemCaseSensitive(entry,"id")) ||
                    !validText(cJSON_GetObjectItemCaseSensitive(entry,"label")) ||
-                   !validIcon(entry,true)) {valid=false;break;}
+                   !validIcon(entry,true,verifyIcons)) {valid=false;break;}
             }
             if(!valid) break;
         }
@@ -232,10 +234,10 @@ bool loadDocument(const char *path, std::string &data) {
     return n == data.size();
 }
 
-bool validSavedDocument(const char *path, int &count) {
+bool validSavedDocument(const char *path,int &count,bool verifyIcons=false) {
     std::string data;
     return loadDocument(path, data) &&
-           validateDocument(data.data(), data.size(), count);
+           validateDocument(data.data(),data.size(),count,verifyIcons);
 }
 
 int storedDeckCount() {
@@ -253,8 +255,12 @@ void commitTransfer() {
         replyError("WRITE");
         abortTransfer(); return;
     }
-    std::fclose(staging);
-    staging = nullptr;
+    const int closed=std::fclose(staging);
+    staging=nullptr;
+    if(closed!=0) {
+        replyError("WRITE");
+        abortTransfer();return;
+    }
 
     const uint32_t checksum = rollingCrc ^ 0xFFFFFFFFu;
     if (checksum != expectedCrc) {
@@ -282,7 +288,7 @@ void commitTransfer() {
             if(old && incoming) {
                 size_t n=0;
                 while((n=std::fread(a,1,sizeof(a),old))>0) {
-                    oldSize+=n;oldCrc=accumulateCrc(oldCrc,a,n);
+                    oldSize+=n;oldCrc=mtg_protocol::updateCrc(oldCrc,a,n);
                     const size_t m=std::fread(b,1,n,incoming);
                     if(m!=n || std::memcmp(a,b,n)!=0) identical=false;
                 }
@@ -329,7 +335,7 @@ void commitTransfer() {
     }
 
     int count = 0;
-    if (!validSavedDocument(kTemp, count)) {
+    if (!validSavedDocument(kTemp,count,true)) {
         replyError("SCHEMA");
         abortTransfer(); return;
     }
@@ -536,7 +542,7 @@ void receiveByte(uint8_t byte) {
             abortTransfer();
             return;
         }
-        rollingCrc = accumulateCrc(rollingCrc, &byte, 1);
+        rollingCrc = mtg_protocol::updateCrc(rollingCrc, &byte, 1);
         ++receivedBytes;
         --chunkRemaining;
         lastByteAt = esp_timer_get_time();
@@ -619,9 +625,11 @@ extern "C" void app_main(void) {
              int(storageReady), int(lcdTaskStarted), shownDeckCount);
 
     while (true) {
-        uint8_t byte = 0;
-        const int count = usb_serial_jtag_read_bytes(&byte, 1, pdMS_TO_TICKS(20));
-        if (count == 1) receiveByte(byte);
+        // A single driver call per available block, with the same streaming
+        // byte parser and chunk ACK boundaries as before.
+        uint8_t bytes[256];
+        const int count=usb_serial_jtag_read_bytes(bytes,sizeof(bytes),pdMS_TO_TICKS(20));
+        for(int i=0;i<count;++i) receiveByte(bytes[i]);
         if (receiving &&
             esp_timer_get_time() - lastByteAt > kIdleTimeoutUs) {
             abortTransfer();
