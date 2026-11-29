@@ -28,3 +28,5 @@ The retired built-in IDs remain in the atlas for stable indices. Five original m
 - mana_green: Green Mana, #87D495
 - mana_black: Black Mana, #C5BDDD
 - mana_white: White Mana, #FFF0C7
+
+Commander Casts uses a castle sprite and Commander Deaths a tombstone. Other icon indices and assets remain unchanged.

@@ -3,9 +3,8 @@
 #include "mtg_icon_ids.h"
 #include "mtg_scroll.h"
 
-// Life, commander casts and derived next-cast tax are permanently visible.
-// The four tile slots are populated from the deck's selected trackers;
-// horizontal swipes move between groups of four without hiding Life/Casts/Tax.
+// Life and commander damage are permanent. Casts and Deaths are optional
+// bottom trackers, paginated two at a time.
 enum class MtgScreen : uint8_t { Dashboard, ChooseDeck, ConfirmReset, EditCounters, StatusPanel };
 enum class MtgCounter : uint8_t { Life, Poison, Rad, Damage, Casts, Deaths, Dynamic, CommanderDamage };
 
@@ -30,7 +29,6 @@ struct MtgGameView {
     bool deltaVisible = false;
     int deltaValue = 0;
     uint8_t activeEffects = 0; // Monarch, City's Blessing, unlimited hand size.
-    int clockMinute = -1;      // Local minutes since midnight, -1 until synchronized.
     int batteryPercent = -1;   // Unknown until a verified battery measurement exists.
     int deckIndex = 0, deckCount = 0;
     char deckName[64]{};

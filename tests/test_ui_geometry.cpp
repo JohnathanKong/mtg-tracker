@@ -3,18 +3,14 @@
 int main() {
     using namespace mtg_ui;
     assert(safelyInside(kDelta));
-    assert(safelyInside(kStatusBar));
-    assert(kDelta.y+kDelta.h<=kStatusBar.y);
-    assert(statusPullAt(87,65));
-    assert(statusPullAt(109,65));
-    assert(statusPullAt(132,65));
-    assert(statusPullAt(180,65));
-    assert(statusPullAt(265,65));
-    assert(!statusPullAt(180,20));
-    assert(!statusPullAt(86,110));
-    assert(statusPullGesture(109,65,3,35));
-    assert(!statusPullGesture(109,65,40,10));
-    assert(!statusPullGesture(109,65,0,-35));
+    assert(safelyInside(kEffectsPlaque));
+    assert(safelyInside(kBatteryPlaque));
+    assert(kDelta.y+kDelta.h<=55);
+    assert(contains(kEffectsPlaque,82,164));
+    assert(contains(kBatteryPlaque,280,164));
+    assert(!contains(kEffectsPlaque,180,164));
+    assert(!contains(kBatteryPlaque,82,164));
+    assert(!contains(kEffectsPlaque,180,40));
     assert(safelyInside(kOptionalLeft));
     assert(safelyInside(kOptionalRight));
     assert(safelyInside(kEditButton));

@@ -62,7 +62,7 @@ uint32_t gLoadedArtRevision = 0;
 bool gHasArt = false;
 // All transparent assets are generated once at native display dimensions.
 extern "C" const uint8_t hudAsset[] asm("_binary_hud_chrome_rgba_start");
-extern "C" const uint8_t statusArcAsset[] asm("_binary_status_arc_rgba_start");
+extern "C" const uint8_t statusPlaqueAsset[] asm("_binary_status_plaques_rgba_start");
 extern "C" const uint8_t playerAsset[] asm("_binary_player_normal_rgba_start");
 extern "C" const uint8_t playerSelectedAsset[] asm("_binary_player_selected_rgba_start");
 extern "C" const uint8_t tealAsset[] asm("_binary_counter_teal_rgba_start");
@@ -946,6 +946,11 @@ void drawDashboard(const MtgGameView &view) {
         gEditBaseValid = false;
         drawHeroArt();
         assetBlit(hudAsset,0,0,360,360);
+        // Retain original borders and replace only baked lettering.
+        constexpr auto left=mtg_ui::kEffectsInterior;
+        constexpr auto right=mtg_ui::kBatteryInterior;
+        assetBlit(statusPlaqueAsset,left.x,left.y,left.w,left.h);
+        assetBlit(statusPlaqueAsset+size_t(left.w)*left.h*4u,right.x,right.y,right.w,right.h);
         // Player plaques are rendered as independent live components below.
         // Do NOT bake a normal plaque into the cached background, or a
         // selected plaque will produce a doubled border.
@@ -990,22 +995,15 @@ void drawDashboard(const MtgGameView &view) {
     }
 
     if (!gHasArt)
-        atlasText({88, 79, 184, 14}, "SYNC ART", 0, kMuted);
+        atlasText({88, 55, 184, 21}, "SYNC ART", 0, kMuted);
 
-    // LIFE / CASTS / TAX / COMMANDER DAMAGE are the fixed lettering
-    // from the approved master, not newly placed labels across gold trim.
+    // LIFE and COMMANDER DAMAGE retain their original fixed artwork.
     // Only Life uses the original large Noto Serif Display Bold face.
     // The smaller changing values retain Noto Serif ExtraBold.
     char number[24];
     std::snprintf(number,sizeof(number),"%d",view.life);
     atlasText({mtg_ui::kLife.x,mtg_ui::kLife.y,mtg_ui::kLife.w,mtg_ui::kLife.h},
               number,2,kIvory);
-    std::snprintf(number,sizeof(number),"%d",view.casts);
-    atlasText({mtg_ui::kCasts.x,mtg_ui::kCasts.y,mtg_ui::kCasts.w,mtg_ui::kCasts.h},
-              number,1,view.selected==MtgCounter::Casts?kTeal:kIvory);
-    std::snprintf(number,sizeof(number),"+%d",view.casts*2);
-    atlasText({mtg_ui::kTax.x,mtg_ui::kTax.y,mtg_ui::kTax.w,mtg_ui::kTax.h},
-              number,1,kIvory);
 
     drawDamageControls();
     drawDamagePage(view.damageIndices,view.damageValues,view.selectedDamage,0);
@@ -1052,20 +1050,11 @@ void drawArcCrown(int x,int y,int size) {
     line(6,-4,2,0);line(2,0,0,-5);line(0,-5,-2,0);
     line(-2,0,-6,-4);line(-4,6,4,6);
 }
-void drawArcCards(int x,int y,int size) {
-    const float scale=float(size)/16.0f;
-    auto line=[&](float a,float b,float c,float d) {
-        softStroke(x+a*scale,y+b*scale,x+c*scale,y+d*scale,1.1f*scale,247,218,142);
-    };
-    // Three fanned cards, like the sample art.
-    line(-2,-6,3,-6);line(3,-6,3,6);line(3,6,-2,6);line(-2,6,-2,-6);
-    line(-3,-6,-7,-4);line(-7,-4,-4,7);line(-4,7,-1,6);
-    line(4,-6,8,-4);line(8,-4,5,7);line(5,7,3,6);
-}
+void drawStatusInfinity(int x,int y,int size);
 void drawArcEffect(int index,int x,int y,int size) {
     if(index==0) drawArcCrown(x,y,size);
     else if(index==1) drawArcIcon(x,y,mtg_icons::Icon::CitysBlessing,size);
-    else drawArcCards(x,y,size);
+    else drawStatusInfinity(x,y,size);
 }
 void drawStatusInfinity(int x,int y,int size) {
     // A horizontal infinity symbol, not a stack of cards. The native
@@ -1081,8 +1070,8 @@ void drawStatusInfinity(int x,int y,int size) {
         px=nx;py=ny;
     }
 }
-void drawBatteryFlat(int percent) {
-    constexpr int cx=231,cy=65;
+void drawBatteryPlaque(int percent) {
+    constexpr int cx=252,cy=164;
     const uint8_t r=247,g=231,b=189;
     softStroke(cx-9,cy-5,cx+9,cy-5,1.1f,r,g,b);
     softStroke(cx+9,cy-5,cx+9,cy+5,1.1f,r,g,b);
@@ -1096,25 +1085,14 @@ void drawBatteryFlat(int percent) {
     char label[12];
     if(percent<0) std::snprintf(label,sizeof(label),"--%%");
     else std::snprintf(label,sizeof(label),"%d%%",std::clamp(percent,0,100));
-    aaText({246,57,37,16},label,FreeSans18pt7b,11,kIvory);
+    aaText({270,154,52,20},label,FreeSerif24pt7b,15,kIvory);
 }
-void drawStatusArc(const MtgGameView &view) {
-    // Preserve the original screen rim and uploaded art: only this small
-    // flat strip is composited. Its pixels come from the approved mockup.
-    constexpr auto r=mtg_ui::kStatusBar;
-    assetBlit(statusArcAsset,r.x,r.y,r.w,r.h);
-    constexpr int cy=65;
-    if(view.activeEffects&2u) drawArcIcon(87,cy,mtg_icons::Icon::CitysBlessing,14);
-    if(view.activeEffects&4u) drawStatusInfinity(109,cy,15);
-    if(view.activeEffects&1u) drawArcCrown(132,cy,14);
-    // Fixed separators, same baseline for every symbol and the clock.
-    softStroke(147,57,147,73,1.0f,217,188,117);
-    softStroke(213,57,213,73,1.0f,217,188,117);
-    char clock[24];
-    if(view.clockMinute<0) std::snprintf(clock,sizeof(clock),"--:--");
-    else std::snprintf(clock,sizeof(clock),"%02d:%02d",view.clockMinute/60,view.clockMinute%60);
-    aaText({152,55,56,20},clock,FreeSerif24pt7b,16,kIvory);
-    drawBatteryFlat(view.batteryPercent);
+void drawStatusPlaques(const MtgGameView &view) {
+    constexpr int cy=164;
+    if(view.activeEffects&2u) drawArcIcon(51,cy,mtg_icons::Icon::CitysBlessing,18);
+    if(view.activeEffects&4u) drawStatusInfinity(82,cy,19);
+    if(view.activeEffects&1u) drawArcCrown(113,cy,18);
+    drawBatteryPlaque(view.batteryPercent);
 }
 void drawQuickEffects(const MtgGameView &view) {
     // Functional provisional panel only; its own art will be approved
@@ -1459,18 +1437,14 @@ DirtyRows calculateDamage(const PendingStatus &before,
     if (b.screen != MtgScreen::Dashboard)
         return DirtyRows::full();
 
-    if (a.activeEffects!=b.activeEffects || a.clockMinute!=b.clockMinute ||
-        a.batteryPercent!=b.batteryPercent)
-        dirty.add(0,mtg_ui::kStatusArcHeight);
-    else if (a.deltaVisible!=b.deltaVisible ||
+    if (a.activeEffects!=b.activeEffects || a.batteryPercent!=b.batteryPercent)
+        dirty.add(150,178);
+    if (a.deltaVisible!=b.deltaVisible ||
         (b.deltaVisible && a.deltaValue!=b.deltaValue))
         dirty.add(mtg_ui::kDelta.y,mtg_ui::kDelta.y+mtg_ui::kDelta.h);
     if (a.life != b.life ||
         (a.selected == MtgCounter::Life) != (b.selected == MtgCounter::Life))
         dirty.add(110, 154);
-    if (a.casts != b.casts ||
-        (a.selected == MtgCounter::Casts) != (b.selected == MtgCounter::Casts))
-        dirty.add(153, 175);
     bool damageChanged = a.damagePage != b.damagePage ||
                          a.damagePlayers != b.damagePlayers ||
                          a.selectedDamage != b.selectedDamage ||
@@ -1698,13 +1672,16 @@ void displayTask(void *) {
             if (snapshot.gameMode && snapshot.game.deckCount>0 &&
                 (snapshot.game.screen==MtgScreen::Dashboard ||
                  snapshot.game.screen==MtgScreen::StatusPanel)) {
-                // Restore the unmodified HUD artwork before compositing the
-                // status layer, even on the fast paths for carousel motion.
+                // Restore only independent overlay areas on fast paths.
                 if (sameDashboard && gBackdrop && gBackdropValid) {
-                    std::memcpy(gFrame,gBackdrop,
-                        size_t(mtg_ui::kStatusArcHeight)*360u*2u);
+                    constexpr mtg_ui::Rect regions[]={mtg_ui::kEffectsInterior,
+                        mtg_ui::kBatteryInterior,mtg_ui::kDelta};
+                    for(const auto &r:regions)
+                        for(int y=r.y;y<r.y+r.h;++y)
+                            std::memcpy(gFrame+size_t(y)*360u+r.x,
+                                gBackdrop+size_t(y)*360u+r.x,size_t(r.w)*2u);
                 }
-                drawStatusArc(snapshot.game);
+                drawStatusPlaques(snapshot.game);
                 if (snapshot.game.screen==MtgScreen::Dashboard) drawChangeBadge(snapshot.game);
                 else drawQuickEffects(snapshot.game);
             }

@@ -35,7 +35,7 @@ if(NOT MTG_EDITOR_RESULT EQUAL 0)
 endif()
 message(STATUS "${MTG_EDITOR_OUTPUT}")
 
-# The flat top status strip uses separately extracted approved artwork.
+# Clean interiors for the original CASTS and TAX plaques.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_LIST_DIR}/../assets/status_arc.rgba.zlib"
     "${CMAKE_CURRENT_LIST_DIR}/../tools/gen_status_arc.py")
@@ -73,7 +73,7 @@ idf_component_register(
         "full_editor_check_off.rgba"
         "full_editor_thumb.rgba"
         "full_editor_font.bin"
-        "status_arc.rgba"
+        "status_plaques.rgba"
     PRIV_REQUIRES
         esp_driver_usb_serial_jtag
         esp_driver_spi

@@ -117,8 +117,8 @@ class EmbeddedUiTests(unittest.TestCase):
     def test_tracker_icons(self):
         import re
         from xml.etree import ElementTree as ET
-        ids = ["poison","rad","commander_deaths","experience","energy","treasures","storm","tickets","speed","ring","dungeon","monarch","initiative","citys_blessing","day_night","emblems","mana_pool","turn","custom","mana_blue","mana_red","mana_green","mana_black","mana_white"]
-        colors = ["#B6CE81","#E4CF58","#DCA9A9","#62DCD9","#F2CE65","#DAB35C","#A9C9F4","#E5A36B","#F0A76B","#E9C363","#C0B9B0","#E9C363","#D87F76","#F4DA90","#B7BCEB","#BD9BE8","#94C9ED","#DDC69A","#C2C6CE","#7CC6F5","#F48670","#87D495","#C5BDDD","#FFF0C7"]
+        ids = ["poison","rad","commander_deaths","experience","energy","treasures","storm","tickets","speed","ring","dungeon","monarch","initiative","citys_blessing","day_night","emblems","mana_pool","turn","custom","mana_blue","mana_red","mana_green","mana_black","mana_white","commander_casts"]
+        colors = ["#B6CE81","#E4CF58","#F5E3B5","#62DCD9","#F2CE65","#DAB35C","#A9C9F4","#E5A36B","#F0A76B","#E9C363","#C0B9B0","#E9C363","#D87F76","#F4DA90","#B7BCEB","#BD9BE8","#94C9ED","#DDC69A","#C2C6CE","#7CC6F5","#F48670","#87D495","#C5BDDD","#FFF0C7","#F5E3B5"]
         header = (MAIN / "mtg_icon_assets.h").read_text()
         catalog = (MAIN / "mtg_icon_ids.h").read_text()
         blocks = re.findall(r"// (\w+): [^\n]+\n    \{(\d+),(\d+),(\d+), \{([\s\S]*?)\n    \}\},", header)
@@ -139,8 +139,10 @@ class EmbeddedUiTests(unittest.TestCase):
                 self.assertIn('id == "' + name + '"', catalog)
         game = (MAIN / "mtg_game.cpp").read_text()
         active_catalog = game.split("const CounterDef kCatalog[] = {", 1)[1].split("};", 1)[0]
-        for retired in ("commander_deaths","tickets","dungeon","initiative","monarch","citys_blessing","emblems","mana_pool"):
+        for retired in ("tickets","dungeon","initiative","monarch","citys_blessing","emblems","mana_pool"):
             self.assertNotIn('"' + retired + '"', active_catalog)
+        for commander in ("commander_casts","commander_deaths"):
+            self.assertIn('"' + commander + '"', active_catalog)
         for mana in ("mana_blue","mana_red","mana_green","mana_black","mana_white"):
             self.assertIn('"' + mana + '"', active_catalog)
         self.assertEqual(game.count("tile.icon = mtg_icons::fromId(entry.id)"), 2)

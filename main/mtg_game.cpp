@@ -21,7 +21,6 @@
 #include <cstring>
 #include <string>
 #include <string_view>
-#include <ctime>
 #include <vector>
 
 #include "cJSON.h"
@@ -66,6 +65,7 @@ struct StoredCounters {
 };
 const CounterDef kCatalog[] = {
     {"commander_damage", "Commander Damage"},
+    {"commander_casts", "Commander Casts"}, {"commander_deaths", "Commander Deaths"},
     {"poison", "Poison"}, {"rad", "Radiation"}, {"experience", "Experience"},
     {"energy", "Energy"}, {"treasures", "Treasures"}, {"storm", "Storm"},
     {"speed", "Speed"}, {"ring", "Ring Temptation"},
@@ -79,20 +79,20 @@ const CounterDef kCatalog[] = {
 };
 // Retired built-in IDs must not reappear from old synced decks or NVS.
 constexpr bool isRetiredTracker(std::string_view id) {
-    return id == "commander_deaths" || id == "tickets" ||
+    return id == "tickets" ||
            id == "dungeon" || id == "initiative" ||
            id == "monarch" || id == "citys_blessing" ||
            id == "emblems" || id == "mana_pool";
 }
-static_assert(isRetiredTracker("commander_deaths") && isRetiredTracker("tickets") &&
+static_assert(!isRetiredTracker("commander_deaths") && !isRetiredTracker("commander_casts"));
+static_assert(isRetiredTracker("tickets") &&
               isRetiredTracker("dungeon") && isRetiredTracker("initiative"));
 static_assert(isRetiredTracker("monarch") && isRetiredTracker("citys_blessing") &&
               isRetiredTracker("emblems") && isRetiredTracker("mana_pool"));
 static_assert(!isRetiredTracker("commander_damage") && !isRetiredTracker("custom-1"));
 static_assert(!isRetiredTracker("mana_blue") && !isRetiredTracker("mana_red") && !isRetiredTracker("mana_green") && !isRetiredTracker("mana_black") && !isRetiredTracker("mana_white"));
 bool isPermanent(const std::string &id) {
-    return id == "life" || id == "commander_casts" ||
-           id == "commander_damage";
+    return id == "life" || id == "commander_damage";
 }
 std::string labelFor(const std::string &id) {
     for (const auto &item : kCatalog)
@@ -155,6 +155,7 @@ int legacyValue(const std::string &id) {
     if (id == "poison") return gView.poison;
     if (id == "rad") return gView.rad;
     if (id == "commander_damage") return gView.damage;
+    if (id == "commander_casts") return gView.casts;
     if (id == "commander_deaths") return gView.deaths;
     return 0;
 }
@@ -162,6 +163,7 @@ void setLegacyValue(const std::string &id, int value) {
     if (id == "poison") gView.poison = value;
     if (id == "rad") gView.rad = value;
     if (id == "commander_damage") gView.damage = value;
+    if (id == "commander_casts") gView.casts = value;
     if (id == "commander_deaths") gView.deaths = value;
 }
 bool alreadyActive(const std::string &id) {
@@ -301,13 +303,6 @@ void rebuildDefaults() {
     }
 }
 
-int localClockMinute() {
-    const std::time_t local=std::time(nullptr);
-    if (local<1700000000) return -1;
-    std::tm t{};
-    if (!gmtime_r(&local,&t)) return -1;
-    return t.tm_hour*60+t.tm_min;
-}
 void writeState() {
     if (gDecks.empty() || gActiveDeckIndex < 0 ||
         gActiveDeckIndex >= int(gDecks.size())) return;
@@ -471,7 +466,6 @@ void publish() {
         gDelta.select(selectedDeltaKey());
         gDelta.expire(esp_timer_get_time());
     }
-    gView.clockMinute=localClockMinute();
     gView.deltaVisible=gDelta.active();
     gView.deltaValue=gDelta.net;
     refreshCounterView();
@@ -665,7 +659,6 @@ void changeCounter(int direction) {
         gOpponentSelected >= 0 && gOpponentSelected < gOpponentCount)
         number = &gOpponentDamage[gOpponentSelected];
     else if (gView.selected == MtgCounter::Life) number = &gView.life;
-    else if (gView.selected == MtgCounter::Casts) number = &gView.casts;
     else if (gView.selected == MtgCounter::Dynamic &&
              gActiveTracker >= 0 && gActiveTracker < int(gTrackers.size()))
         number = &gTrackers[size_t(gActiveTracker)].value;
@@ -857,8 +850,12 @@ void tap(int x, int y) {
         return;
     }
 
-    // The status bar is a gesture-only region, never a deck picker.
-    if (mtg_ui::statusPullAt(x,y)) return;
+    if (mtg_ui::contains(mtg_ui::kEffectsPlaque,x,y)) {
+        gView.screen=MtgScreen::StatusPanel;
+        publish();
+        return;
+    }
+    if (mtg_ui::contains(mtg_ui::kBatteryPlaque,x,y)) return;
     if (y < 94) {
         gView.screen = MtgScreen::ChooseDeck;
     } else if (const int control = mtg_ui::damageControlAt(x,y); control!=0) {
@@ -874,10 +871,6 @@ void tap(int x, int y) {
         }
     } else if (y >= 94 && y <= 153 && x >= 124 && x <= 235) {
         gView.selected = MtgCounter::Life;
-        gActiveTracker = -1;
-        gOpponentSelected = -1;
-    } else if (y >= 149 && y < 181) {
-        gView.selected = MtgCounter::Casts;
         gActiveTracker = -1;
         gOpponentSelected = -1;
     } else if (mtg_ui::contains(mtg_ui::kEditButton,x,y)) {
@@ -927,7 +920,6 @@ void task(void *) {
     float editMomentumVelocity = 0.0f;
     float editMomentumPosition = 0.0f;
     int64_t editMomentumLastUs = 0;
-    int64_t lastClockCheckUs=0;
     while (true) {
         if (gReloadPending.exchange(false)) {
             gView.damageDragActive=false;
@@ -1022,7 +1014,8 @@ void task(void *) {
             }
             const bool editTarget = mtg_ui::contains(mtg_ui::kEditButton,startX,startY);
             if (gView.screen == MtgScreen::Dashboard && !damageSwipe &&
-                !editTarget && !mtg_ui::statusPullAt(startX,startY) &&
+                !editTarget && !mtg_ui::contains(mtg_ui::kEffectsPlaque,startX,startY) &&
+                !mtg_ui::contains(mtg_ui::kBatteryPlaque,startX,startY) &&
                 startY >= 42 && startY <= 335 &&
                 startX >= 25 && startX <= 335 && gView.pageCount > 1) {
                 const int dx = x - startX, dy = y - startY;
@@ -1062,17 +1055,11 @@ void task(void *) {
             const int dx = touchX - startX;
             const int dy = touchY - startY;
             if (gView.screen==MtgScreen::Dashboard &&
-                mtg_ui::statusPullAt(startX,startY)) {
-                // Consume ALL gestures originating on the bar. Short drags
-                // and taps cannot leak into the artwork/deck selection.
-                if (mtg_ui::statusPullGesture(startX,startY,dx,dy)) {
-                    gView.screen=MtgScreen::StatusPanel;
-                    publish();
-                }
-            } else if (gView.screen==MtgScreen::StatusPanel && dy<=-28 &&
-                       std::abs(dx)<-dy) {
-                gView.screen=MtgScreen::Dashboard;
-                publish();
+                mtg_ui::contains(mtg_ui::kEffectsPlaque,startX,startY)) {
+                if (std::abs(dx)<18 && std::abs(dy)<18) tap(startX,startY);
+            } else if (gView.screen==MtgScreen::Dashboard &&
+                mtg_ui::contains(mtg_ui::kBatteryPlaque,startX,startY)) {
+                // Informational only. Never change selection or deck.
             } else if (gView.screen==MtgScreen::Dashboard &&
                 mtg_ui::damageControlAt(startX,startY)!=0) {
                 // A little touch jitter must not turn a button press into
@@ -1155,11 +1142,6 @@ void task(void *) {
                 editMomentumVelocity = 0.0f;
         }
         // Expire without requiring another knob turn or touchscreen event.
-        const int64_t clockCheckUs=esp_timer_get_time();
-        if (clockCheckUs-lastClockCheckUs>=1000000) {
-            lastClockCheckUs=clockCheckUs;
-            if (localClockMinute()!=gView.clockMinute) publish();
-        }
         if (gDelta.expire(esp_timer_get_time())) publish();
         if (gDirty && esp_timer_get_time() - gLastChange >= 1500000)
             writeState();

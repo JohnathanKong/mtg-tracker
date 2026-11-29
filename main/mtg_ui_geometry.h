@@ -10,20 +10,14 @@ constexpr Rect kEditButton{250,264,47,32};
 constexpr Rect kPlayers[3]={{48,204,87,44},{136,204,87,44},{224,204,87,44}};
 constexpr Rect kLife{135,111,90,43};
 // Temporary badge in the artwork only, clear of the fixed HUD and SYNC ART.
-constexpr Rect kDelta{135,19,90,27};
-// Flat native bar, overlaid on the untouched dashboard artwork.
-constexpr Rect kStatusBar{69,53,222,25};
-constexpr int kStatusArcHeight=kStatusBar.y+kStatusBar.h;
-constexpr Rect kStatusPull=kStatusBar;
+constexpr Rect kDelta{135,24,90,30};
+// Repurpose the existing CASTS / TAX plaques, without moving their borders.
+constexpr Rect kEffectsPlaque{27,150,110,28};
+constexpr Rect kBatteryPlaque{223,150,111,28};
+constexpr Rect kEffectsInterior{36,153,93,22};
+constexpr Rect kBatteryInterior{231,153,99,22};
 constexpr Rect kEffectRows[3]={{53,112,254,37},{53,153,254,37},{53,194,254,37}};
 constexpr Rect kEffectDone{118,247,124,34};
-constexpr bool statusPullAt(int x,int y) {
-    return x>=kStatusPull.x && x<kStatusPull.x+kStatusPull.w &&
-           y>=kStatusPull.y && y<kStatusPull.y+kStatusPull.h;
-}
-constexpr bool statusPullGesture(int x,int y,int dx,int dy) {
-    return statusPullAt(x,y) && dy>=28 && (dx<0?-dx:dx)<dy;
-}
 constexpr Rect kCasts{99,153,33,21};
 constexpr Rect kTax{285,153,45,21};
 // The damage carousel uses the existing master-art plaque geometry.
@@ -74,8 +68,9 @@ constexpr bool safelyInside(const Rect &r,int radius=kInnerSafeRadius) {
            cornerRadiusSquared(r.x+r.w,r.y+r.h)<=R;
 }
 static_assert(safelyInside(kDelta),"Change badge clips the round screen");
-static_assert(safelyInside(kStatusBar),"Flat status bar clips the round screen");
-static_assert(kDelta.y+kDelta.h<=kStatusBar.y,"Change badge overlaps status bar");
+static_assert(safelyInside(kEffectsPlaque),"Effects plaque clips the round screen");
+static_assert(safelyInside(kBatteryPlaque),"Battery plaque clips the round screen");
+static_assert(kDelta.y+kDelta.h<=55,"Change badge overlaps SYNC ART");
 static_assert(safelyInside(kOptionalLeft),"Left optional counter clips the round screen");
 static_assert(safelyInside(kOptionalRight),"Right optional counter clips the round screen");
 static_assert(safelyInside(kEditButton),"Pencil Edit button clips the round screen");
