@@ -12,8 +12,23 @@ struct Sample {
     int senseMv=-1;  // Estimated voltage BEFORE the 1:2 divider, not confirmed VBAT.
 };
 constexpr int dividerInputMv(int pinMv) { return pinMv<0 ? -1 : pinMv*2; }
+// Provisional board-specific voltage estimate, not a fuel gauge.
+// USB supply is reported to exceed 4.35 V; never interpret it as full.
+constexpr int kUnknown=-1,kUsb=-2;
+constexpr int estimatePercent(int mv) {
+    if(mv>=4350 && mv<=5500) return kUsb;
+    if(mv<3000 || mv>4250) return kUnknown;
+    constexpr int volts[]={3300,3500,3600,3700,3800,3900,4000,4100,4200};
+    constexpr int pct[]={0,5,15,30,50,65,80,90,100};
+    if(mv<=volts[0]) return 0;
+    if(mv>=volts[8]) return 100;
+    for(int i=1;i<9;++i) if(mv<=volts[i])
+        return pct[i-1]+((mv-volts[i-1])*(pct[i]-pct[i-1])+
+            (volts[i]-volts[i-1])/2)/(volts[i]-volts[i-1]);
+    return kUnknown;
+}
 
-// The game view remains independent of this diagnostic. Keep the data in
+// Keep the diagnostic history in
 // RAM, not flash, and return oldest-to-newest even after ring wrap.
 template<std::size_t Capacity> struct History {
     static_assert(Capacity>0,"History needs at least one sample");
@@ -33,4 +48,5 @@ template<std::size_t Capacity> struct History {
 };
 }
 void mtg_battery_start();
+int mtg_battery_status();
 std::size_t mtg_battery_snapshot(mtg_battery::Sample *out,std::size_t limit);

@@ -12,6 +12,7 @@
 #include "mtg_display.h"
 #include "mtg_rotary.h"
 #include "mtg_delta.h"
+#include "mtg_battery.h"
 
 #include <algorithm>
 #include <cmath>
@@ -466,6 +467,7 @@ void publish() {
         gDelta.select(selectedDeltaKey());
         gDelta.expire(esp_timer_get_time());
     }
+    gView.batteryPercent=mtg_battery_status();
     gView.deltaVisible=gDelta.active();
     gView.deltaValue=gDelta.net;
     refreshCounterView();
@@ -920,6 +922,7 @@ void task(void *) {
     float editMomentumVelocity = 0.0f;
     float editMomentumPosition = 0.0f;
     int64_t editMomentumLastUs = 0;
+    int64_t lastBatteryCheckUs=0;
     while (true) {
         if (gReloadPending.exchange(false)) {
             gView.damageDragActive=false;
@@ -1143,6 +1146,12 @@ void task(void *) {
         }
         // Expire without requiring another knob turn or touchscreen event.
         if (gDelta.expire(esp_timer_get_time())) publish();
+        const int64_t batteryNow=esp_timer_get_time();
+        if(batteryNow-lastBatteryCheckUs>=1000000) {
+            lastBatteryCheckUs=batteryNow;
+            if(!gDecks.empty() && gView.batteryPercent!=mtg_battery_status())
+                publish();
+        }
         if (gDirty && esp_timer_get_time() - gLastChange >= 1500000)
             writeState();
         vTaskDelay(pdMS_TO_TICKS(10));

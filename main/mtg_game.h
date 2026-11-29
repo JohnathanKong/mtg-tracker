@@ -29,7 +29,7 @@ struct MtgGameView {
     bool deltaVisible = false;
     int deltaValue = 0;
     uint8_t activeEffects = 0; // Monarch, City's Blessing, unlimited hand size.
-    int batteryPercent = -1;   // Unknown until a verified battery measurement exists.
+    int batteryPercent = -1;   // Estimated percent, -1 unknown, -2 USB supply.
     int deckIndex = 0, deckCount = 0;
     char deckName[64]{};
     char commander[64]{};

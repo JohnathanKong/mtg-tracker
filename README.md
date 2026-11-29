@@ -184,8 +184,12 @@ The HUD uses a professionally generated gold-and-emerald sprite pack in `assets/
 
 The 1.8-inch knob's BATT_ADC is sampled every five seconds using calibrated
 ESP32-S3 ADC1 readings. The 10k/10k divider input voltage is an estimate, not
-confirmed cell voltage. No state-of-charge percentage is inferred yet. The
-existing battery plaque deliberately remains unchanged.
+confirmed cell voltage. The dashboard now estimates the percentage only in
+the plausible single-cell voltage range (3.0–4.25 V), displays USB for readings
+of 4.35–5.5 V, and otherwise displays --%. These are provisional thresholds
+based on reported behavior of the same board, not a measured fuel gauge.
+No charging percentage is inferred from the USB supply. The artwork and
+plaque layout remain unchanged.
 
 After flashing, close Monitor Device and desktop sync. Use the S3 native USB
 COM port (replace COM5 with your actual port):
@@ -203,3 +207,7 @@ estimated divider input mV. A negative value means unavailable. The diagnostic
 also logs to UART0 with tag `mtg_battery`. Do not intentionally deep-discharge
 the battery. If the input stays near 5V when disconnected, the measured rail
 may be regulated and unsuitable for estimating state of charge.
+
+The updated diagnostic requests a fixed snapshot and then retrieves individual
+indexed samples with retries. Rebuild and flash the updated firmware before
+running the updated script.

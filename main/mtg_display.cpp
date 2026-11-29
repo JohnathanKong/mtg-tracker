@@ -1,3 +1,4 @@
+#include "mtg_battery.h"
 // Status-first firmware UI for Waveshare ESP32-S3-Knob-Touch-LCD-1.8.
 // Round 360x360 SH8601 over QSPI, GPIO47 PWM backlight. No LVGL needed
 // for this bring-up: the drawing code uses a small local bitmap font,
@@ -1083,7 +1084,8 @@ void drawBatteryPlaque(int percent) {
         if(fill>0) fillRect(cx-8,cy-3,fill,6,color(111,229,143));
     }
     char label[12];
-    if(percent<0) std::snprintf(label,sizeof(label),"--%%");
+    if(percent==mtg_battery::kUsb) std::snprintf(label,sizeof(label),"USB");
+    else if(percent<0) std::snprintf(label,sizeof(label),"--%%");
     else std::snprintf(label,sizeof(label),"%d%%",std::clamp(percent,0,100));
     aaText({270,154,52,20},label,FreeSerif24pt7b,15,kIvory);
 }

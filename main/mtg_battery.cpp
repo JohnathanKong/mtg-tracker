@@ -1,5 +1,5 @@
-// Diagnostic only: BATT_ADC GPIO1 may sense a regulated rail rather than
-// the cell. Do not publish a percentage until the hardware is verified.
+// GPIO1 senses the board supply. Report an approximate battery percentage
+// only in the plausible cell-voltage range; USB supply is not state of charge.
 #include "mtg_battery.h"
 #include "esp_adc/adc_oneshot.h"
 #include "esp_adc/adc_cali.h"
@@ -15,6 +15,7 @@ constexpr adc_channel_t kChannel=ADC_CHANNEL_0; // ESP32-S3 ADC1_CH0 = GPIO1
 constexpr adc_atten_t kAttenuation=ADC_ATTEN_DB_12;
 constexpr int kSamples=32;
 mtg_battery::History<mtg_battery::kCapacity> gHistory;
+int gStatus=mtg_battery::kUnknown;
 portMUX_TYPE gLock=portMUX_INITIALIZER_UNLOCKED;
 
 void sampleTask(void *) {
@@ -72,6 +73,7 @@ void sampleTask(void *) {
         }
         taskENTER_CRITICAL(&gLock);
         gHistory.push(sample);
+        gStatus=mtg_battery::estimatePercent(sample.senseMv);
         taskEXIT_CRITICAL(&gLock);
         ESP_LOGI(kTag,"uptime=%lu s raw=%d pin=%d mV divider_input=%d mV",
                  static_cast<unsigned long>(sample.uptimeSec),sample.raw,sample.pinMv,sample.senseMv);
@@ -89,4 +91,11 @@ std::size_t mtg_battery_snapshot(mtg_battery::Sample *out,std::size_t limit) {
     const auto count=gHistory.snapshot(out,limit);
     taskEXIT_CRITICAL(&gLock);
     return count;
+}
+
+int mtg_battery_status() {
+    taskENTER_CRITICAL(&gLock);
+    const int status=gStatus;
+    taskEXIT_CRITICAL(&gLock);
+    return status;
 }

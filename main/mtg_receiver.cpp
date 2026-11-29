@@ -286,22 +286,38 @@ void commitTransfer() {
     mtg_game_reload_decks();
 }
 
+// One USB write per diagnostic line avoids splitting a reply from its
+// newline. The host requests each indexed row independently and retries.
+void batteryReply(const char *message) {
+    char frame[160];
+    const int n=std::snprintf(frame,sizeof(frame),"%s\n",message);
+    if(n>0 && n<int(sizeof(frame)))
+        usb_serial_jtag_write_bytes(frame,size_t(n),pdMS_TO_TICKS(1000));
+}
 void processLine(const char *command) {
-    if (std::strcmp(command,"MTG1 BATTERY")==0) {
-        // Read-only diagnostic; does not change the game or deck library.
-        if (receiving) { reply("MTG1 ERROR BUSY"); return; }
-        static mtg_battery::Sample samples[mtg_battery::kCapacity];
-        const size_t count=mtg_battery_snapshot(samples,mtg_battery::kCapacity);
-        char output[128];
-        std::snprintf(output,sizeof(output),"MTG1 BATTERY BEGIN %u",static_cast<unsigned>(count));
-        reply(output);
-        for(size_t i=0;i<count;++i) {
-            const auto &s=samples[i];
-            std::snprintf(output,sizeof(output),"MTG1 BATTERY %lu %d %d %d",
-                static_cast<unsigned long>(s.uptimeSec),s.raw,s.pinMv,s.senseMv);
-            reply(output);
+    static mtg_battery::Sample batterySamples[mtg_battery::kCapacity];
+    static size_t batteryCount=0;
+    if (std::strcmp(command,"MTG1 BATTERY SNAP")==0) {
+        if (receiving) { batteryReply("MTG1 ERROR BUSY"); return; }
+        batteryCount=mtg_battery_snapshot(batterySamples,mtg_battery::kCapacity);
+        char output[96];
+        std::snprintf(output,sizeof(output),"MTG1 BATTERY COUNT %u",static_cast<unsigned>(batteryCount));
+        batteryReply(output);
+        return;
+    }
+    if (std::strncmp(command,"MTG1 BATTERY GET ",17)==0) {
+        if (receiving) { batteryReply("MTG1 ERROR BUSY"); return; }
+        unsigned index=0;
+        char extra=0;
+        if(std::sscanf(command+17,"%u %c",&index,&extra)!=1 || index>=batteryCount) {
+            batteryReply("MTG1 ERROR BATTERY_INDEX"); return;
         }
-        reply("MTG1 BATTERY END");
+        const auto &sample=batterySamples[index];
+        char output[128];
+        std::snprintf(output,sizeof(output),"MTG1 BATTERY ROW %u %lu %d %d %d",
+            index,static_cast<unsigned long>(sample.uptimeSec),
+            sample.raw,sample.pinMv,sample.senseMv);
+        batteryReply(output);
         return;
     }
     if (std::strcmp(command, "MTG1 HELLO") == 0) {
