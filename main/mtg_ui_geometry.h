@@ -11,6 +11,25 @@ constexpr Rect kPlayers[3]={{48,204,87,44},{136,204,87,44},{224,204,87,44}};
 constexpr Rect kLife{135,111,90,43};
 constexpr Rect kCasts{99,153,33,21};
 constexpr Rect kTax{285,153,45,21};
+// The damage carousel uses the existing master-art plaque geometry.
+// Keep the side jewels and title outside the moving viewport.
+constexpr int kDamageLeft=kPlayers[0].x;
+constexpr int kDamageRight=kPlayers[2].x+kPlayers[2].w-1;
+constexpr int kDamageTop=kPlayers[0].y;
+constexpr int kDamageBottom=kPlayers[0].y+kPlayers[0].h-1;
+constexpr int kDamageTravel=3*(kPlayers[1].x-kPlayers[0].x);
+constexpr int kDamageCommitThreshold=68;
+constexpr bool isDamageSwipeRegion(int y) { return y>=185 && y<=249; }
+constexpr int damageDragOffset(int dx,int page,int pages) {
+    if ((dx<0 && page>=pages-1) || (dx>0 && page<=0)) return 0;
+    return dx < -kDamageTravel ? -kDamageTravel :
+           dx > kDamageTravel ? kDamageTravel : dx;
+}
+constexpr int damageReleasePage(int dx,int page,int pages) {
+    const int offset=damageDragOffset(dx,page,pages);
+    return offset<=-kDamageCommitThreshold ? page+1 :
+           offset>=kDamageCommitThreshold ? page-1 : page;
+}
 constexpr int kCarouselTravel=188;
 constexpr int kCarouselLeft=59,kCarouselRight=240;
 constexpr int kCarouselTop=264,kCarouselBottom=295;

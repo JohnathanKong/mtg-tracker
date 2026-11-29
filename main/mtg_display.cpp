@@ -49,7 +49,6 @@ uint16_t *gEditBase = nullptr;  // cached editor modal, excluding scrolling rows
 bool gEditBaseValid = false;
 char gBackdropDeck[96]{};
 uint32_t gBackdropRevision = 0;
-int gBackdropOpponents[3]{-1, -1, -1};
 bool gBackdropValid = false;
 uint16_t *gDmaStrip = nullptr;  // 360x16 RGB565 in DMA-capable internal RAM
 uint16_t *gArt = nullptr;       // native 360x360 RGB565 user-supplied commander art
@@ -812,13 +811,113 @@ void drawEditScrollOnly(const MtgGameView &view) {
     drawEditDynamic(view);
 }
 
+// Damage plaques, labels and totals travel together as one component.
+// The gilded container, title, side controls and rest of the HUD stay put.
+void drawDamagePage(const int *indices,const int *values,int selected,int shift) {
+    for(int slot=0;slot<3;++slot) {
+        const int opponent=indices[slot];
+        if(!opponent)continue;
+        const auto &r=mtg_ui::kPlayers[slot];
+        const int x=r.x+shift;
+        if (x+r.w<=mtg_ui::kDamageLeft || x>mtg_ui::kDamageRight) continue;
+        const bool active=selected==opponent-1;
+        assetBlit(active?playerSelectedAsset:playerAsset,x,r.y,r.w,r.h);
+        char player[12],number[24];
+        std::snprintf(player,sizeof(player),"P%d",opponent);
+        atlasText({x+17,r.y+5,53,10},player,0,kGold);
+        std::snprintf(number,sizeof(number),"%d",values[slot]);
+        atlasText({x+13,r.y+16,61,19},number,1,active?kTeal:kIvory);
+    }
+}
+
+struct DamageMotion {
+    bool active=false, commit=false;
+    int fromOffset=0, toOffset=0;
+    int64_t startedUs=0;
+    int oldIndices[3]{}, oldValues[3]{};
+    int neighborIndices[3]{}, neighborValues[3]{};
+};
+DamageMotion gDamageMotion{};
+
+void beginDamageMotion(const MtgGameView &old,const MtgGameView &now) {
+    if (!gBackdrop || !gBackdropValid || now.damageDragActive) {
+        gDamageMotion.active=false;
+        return;
+    }
+    const bool commit=old.damagePage!=now.damagePage;
+    if (!commit && old.damagePlayers!=now.damagePlayers) {
+        gDamageMotion.active=false;
+        return;
+    }
+    if (!commit && !(old.damageDragActive && old.damageDragOffsetPx!=0)) return;
+    gDamageMotion=DamageMotion{};
+    gDamageMotion.active=true;
+    gDamageMotion.commit=commit;
+    gDamageMotion.startedUs=esp_timer_get_time();
+    for(int i=0;i<3;++i) {
+        gDamageMotion.oldIndices[i]=old.damageIndices[i];
+        gDamageMotion.oldValues[i]=old.damageValues[i];
+        gDamageMotion.neighborIndices[i]=old.damageDragIndices[i];
+        gDamageMotion.neighborValues[i]=old.damageDragValues[i];
+    }
+    if (commit) {
+        const int direction=now.damagePage>old.damagePage?-1:1;
+        gDamageMotion.toOffset=direction*mtg_ui::kDamageTravel;
+        if (old.damageDragActive && old.damageDragOffsetPx*direction>0)
+            gDamageMotion.fromOffset=old.damageDragOffsetPx;
+    } else {
+        gDamageMotion.fromOffset=old.damageDragOffsetPx;
+    }
+}
+
+void drawDamageStrip(const MtgGameView &view) {
+    if (!gBackdrop || !gBackdropValid) return;
+    constexpr int width=mtg_ui::kDamageRight-mtg_ui::kDamageLeft+1;
+    for(int y=mtg_ui::kDamageTop;y<=mtg_ui::kDamageBottom;++y) {
+        const size_t pos=size_t(y)*kWidth+mtg_ui::kDamageLeft;
+        std::memcpy(gFrame+pos,gBackdrop+pos,size_t(width)*2);
+    }
+    gCounterClip=true;
+    gClipLeft=mtg_ui::kDamageLeft;gClipRight=mtg_ui::kDamageRight;
+    gClipTop=mtg_ui::kDamageTop;gClipBottom=mtg_ui::kDamageBottom;
+    if (view.damageDragActive) {
+        const int offset=view.damageDragOffsetPx;
+        drawDamagePage(view.damageIndices,view.damageValues,view.selectedDamage,offset);
+        if (offset && view.damageDragTargetPage>=0)
+            drawDamagePage(view.damageDragIndices,view.damageDragValues,
+                           view.selectedDamage,offset+(offset<0?mtg_ui::kDamageTravel:-mtg_ui::kDamageTravel));
+    } else if (gDamageMotion.active) {
+        constexpr int64_t duration=220000;
+        const float p=std::clamp(float(esp_timer_get_time()-gDamageMotion.startedUs)/
+                                float(duration),0.0f,1.0f);
+        const float ease=p*p*(3.0f-2.0f*p);
+        const int offset=int(std::lround(gDamageMotion.fromOffset+
+                            (gDamageMotion.toOffset-gDamageMotion.fromOffset)*ease));
+        if(p>=1.0f) {
+            gDamageMotion.active=false;
+            drawDamagePage(view.damageIndices,view.damageValues,view.selectedDamage,0);
+        } else if(gDamageMotion.commit) {
+            drawDamagePage(gDamageMotion.oldIndices,gDamageMotion.oldValues,
+                           view.selectedDamage,offset);
+            drawDamagePage(view.damageIndices,view.damageValues,view.selectedDamage,
+                           offset-gDamageMotion.toOffset);
+        } else {
+            drawDamagePage(view.damageIndices,view.damageValues,view.selectedDamage,offset);
+            drawDamagePage(gDamageMotion.neighborIndices,gDamageMotion.neighborValues,
+                           view.selectedDamage,offset+(gDamageMotion.fromOffset<0?
+                           mtg_ui::kDamageTravel:-mtg_ui::kDamageTravel));
+        }
+    } else {
+        drawDamagePage(view.damageIndices,view.damageValues,view.selectedDamage,0);
+    }
+    gCounterClip=false;
+}
+
 void drawDashboard(const MtgGameView &view) {
     loadArtFor(view);
     bool reuse = gBackdrop && gBackdropValid &&
                  std::strcmp(gBackdropDeck, view.deckId) == 0 &&
                  gBackdropRevision == view.artworkRevision;
-    for (int i = 0; i < 3; ++i)
-        if (gBackdropOpponents[i] != view.damageIndices[i]) reuse = false;
     // The static modal shape/title do not need to be redrawn on each
     // touch sample. Cached base + a small clipped row repaint is much cheaper.
     const bool editReuse = reuse && gEditBaseValid && gEditBase &&
@@ -838,8 +937,6 @@ void drawDashboard(const MtgGameView &view) {
             std::memcpy(gBackdrop, gFrame, 360u * 360u * 2u);
             std::snprintf(gBackdropDeck, sizeof(gBackdropDeck), "%s", view.deckId);
             gBackdropRevision = view.artworkRevision;
-            for (int i = 0; i < 3; ++i)
-                gBackdropOpponents[i] = view.damageIndices[i];
             gBackdropValid = true;
         }
     }
@@ -890,15 +987,6 @@ void drawDashboard(const MtgGameView &view) {
         return;
     }
 
-    // One plaque sprite per visible opponent. No overlapping normal +
-    // selected outlines; the original ornamental background is untouched.
-    for(int i=0;i<3;++i) {
-        if (!view.damageIndices[i]) continue;
-        const bool selected=view.selectedDamage==view.damageIndices[i]-1;
-        const auto &r=mtg_ui::kPlayers[i];
-        assetBlit(selected ? playerSelectedAsset : playerAsset,r.x,r.y,r.w,r.h);
-    }
-
     if (!gHasArt)
         atlasText({88, 55, 184, 21}, "SYNC ART", 0, kMuted);
 
@@ -920,19 +1008,7 @@ void drawDashboard(const MtgGameView &view) {
     // also remove/add-opponent buttons, with a live minus/plus glyph.
     atlasText({22,209,20,21},"-",1,kIvory);
     atlasText({316,209,20,21},"+",1,kIvory);
-    for(int slot=0;slot<3;++slot) {
-        const int opponent=view.damageIndices[slot];
-        if(!opponent)continue;
-        const auto &r=mtg_ui::kPlayers[slot];
-        char player[12];
-        std::snprintf(player,sizeof(player),"P%d",opponent);
-        // The master stacks labels OVER the numbers. Both have fixed
-        // measured safe boxes with space for three-digit damage totals.
-        atlasText({r.x+17,r.y+5,53,10},player,0,kGold);
-        std::snprintf(number,sizeof(number),"%d",view.damageValues[slot]);
-        atlasText({r.x+13,r.y+16,61,19},number,1,
-                  view.selectedDamage==opponent-1?kTeal:kIvory);
-    }
+    drawDamagePage(view.damageIndices,view.damageValues,view.selectedDamage,0);
     // No oversized shared tray: its corners escaped the round safe area.
     // Individual capsules and Edit all remain inside the native circle.
     if (view.tileCount > 0) drawSmallCounter(mtg_ui::kOptionalLeft.x,
@@ -1210,11 +1286,15 @@ DirtyRows calculateDamage(const PendingStatus &before,
         dirty.add(153, 175);
     bool damageChanged = a.damagePage != b.damagePage ||
                          a.damagePlayers != b.damagePlayers ||
-                         a.selectedDamage != b.selectedDamage;
+                         a.selectedDamage != b.selectedDamage ||
+                         a.damageDragActive != b.damageDragActive ||
+                         a.damageDragOffsetPx != b.damageDragOffsetPx;
     for (int i = 0; i < 3; ++i)
         damageChanged |= a.damageIndices[i] != b.damageIndices[i] ||
-                         a.damageValues[i] != b.damageValues[i];
-    if (damageChanged) dirty.add(204, 249);
+                         a.damageValues[i] != b.damageValues[i] ||
+                         a.damageDragIndices[i] != b.damageDragIndices[i] ||
+                         a.damageDragValues[i] != b.damageDragValues[i];
+    if (damageChanged) dirty.add(mtg_ui::kDamageTop,mtg_ui::kDamageBottom+1);
     if (a.dragActive != b.dragActive ||
         a.dragOffsetPx != b.dragOffsetPx)
         dirty.add(252, 297);
@@ -1331,7 +1411,26 @@ void displayTask(void *) {
 
         const bool changed = !hadFrame || snapshot.generation != drawnGeneration;
         if (changed) {
-            const DirtyRows dirty = calculateDamage(previous, snapshot, hadFrame);
+            DirtyRows dirty = calculateDamage(previous, snapshot, hadFrame);
+            const bool sameDashboard=hadFrame && previous.gameMode && snapshot.gameMode &&
+                previous.game.screen==MtgScreen::Dashboard &&
+                snapshot.game.screen==MtgScreen::Dashboard &&
+                previous.game.deckCount==snapshot.game.deckCount &&
+                snapshot.game.deckCount>0 &&
+                previous.game.artworkRevision==snapshot.game.artworkRevision &&
+                std::strcmp(previous.game.deckId,snapshot.game.deckId)==0;
+            if(sameDashboard) beginDamageMotion(previous.game,snapshot.game);
+            else gDamageMotion.active=false;
+            const bool damageMoving=sameDashboard && gBackdrop && gBackdropValid &&
+                (snapshot.game.damageDragActive || gDamageMotion.active);
+            bool damageBandDirty=false;
+            for(int i=0;i<dirty.count;++i)
+                if(dirty.ranges[i].start<=mtg_ui::kDamageTop &&
+                   dirty.ranges[i].end>mtg_ui::kDamageBottom) damageBandDirty=true;
+            if(damageMoving && !damageBandDirty) {
+                dirty.add(mtg_ui::kDamageTop,mtg_ui::kDamageBottom+1);
+                damageBandDirty=true;
+            }
             if (hadFrame && previous.gameMode && snapshot.gameMode &&
                 previous.game.screen == MtgScreen::Dashboard &&
                 snapshot.game.screen == MtgScreen::Dashboard &&
@@ -1377,7 +1476,13 @@ void displayTask(void *) {
                 gBottomAnimation = BottomAnimation::None;
             }
             gAnimationProgress = gBottomAnimation == BottomAnimation::None ? 1.0f : 0.0f;
-            if (snapshot.gameMode &&
+            const bool damageOnly=sameDashboard && gBackdrop && gBackdropValid &&
+                dirty.count==1 && dirty.ranges[0].start==mtg_ui::kDamageTop &&
+                dirty.ranges[0].end==mtg_ui::kDamageBottom+1 &&
+                gBottomAnimation==BottomAnimation::None && !snapshot.game.dragActive;
+            if (damageOnly) {
+                drawDamageStrip(snapshot.game);
+            } else if (snapshot.gameMode &&
                 snapshot.game.screen==MtgScreen::EditCounters &&
                 gEditBaseValid && gEditBase && hadFrame &&
                 previous.gameMode &&
@@ -1385,7 +1490,7 @@ void displayTask(void *) {
                 std::strcmp(previous.game.deckId,snapshot.game.deckId)==0 &&
                 previous.game.artworkRevision==snapshot.game.artworkRevision) {
                 drawEditScrollOnly(snapshot.game);
-            } else if (snapshot.gameMode && snapshot.game.dragActive &&
+            } else if (snapshot.gameMode && snapshot.game.dragActive && !damageBandDirty &&
                 gBackdrop && hadFrame && previous.gameMode &&
                 previous.game.screen==MtgScreen::Dashboard &&
                 snapshot.game.screen==MtgScreen::Dashboard &&
@@ -1401,6 +1506,7 @@ void displayTask(void *) {
                 drawBottomTransition(gSlideFromGame,gSlideToGame,0.0f);
             else if (gBottomAnimation == BottomAnimation::SnapBack)
                 drawBottomFingerDrag(gSlideFromGame,gSnapFromOffset);
+            if (damageMoving && !damageOnly) drawDamageStrip(snapshot.game);
             if (!presentDirty(dirty)) {
                 ESP_LOGE(kTag, "LCD transfer failed; USB sync remains active");
                 break;
@@ -1408,7 +1514,15 @@ void displayTask(void *) {
             drawnGeneration = snapshot.generation;
             previous = snapshot;
             hadFrame = true;
-        } else if (gBottomAnimation != BottomAnimation::None) {
+        } else if (gBottomAnimation != BottomAnimation::None || gDamageMotion.active) {
+            if (gDamageMotion.active) {
+                drawDamageStrip(snapshot.game);
+                if (!presentRows(mtg_ui::kDamageTop,mtg_ui::kDamageBottom+1)) {
+                    ESP_LOGE(kTag,"LCD damage animation transfer failed");
+                    break;
+                }
+            }
+            if (gBottomAnimation != BottomAnimation::None) {
             // ~220ms eased horizontal page transition, with both outgoing
             // and incoming content visible. One 42-row region per frame;
             // touch/rotary events can interrupt at any moment.
@@ -1431,11 +1545,12 @@ void displayTask(void *) {
             }
             if (elapsed >= kAnimationDurationUs)
                 gBottomAnimation = BottomAnimation::None;
+            }
         }
-        // Only wake periodically during the brief bottom-row animation.
-        // Idle screen stays asleep; fresh input wakes immediately.
-        ulTaskNotifyTake(pdTRUE, gBottomAnimation == BottomAnimation::None ?
-                         portMAX_DELAY : pdMS_TO_TICKS(27));
+        // Wake during either carousel's brief release animation.
+        ulTaskNotifyTake(pdTRUE, gBottomAnimation==BottomAnimation::None &&
+                         !gDamageMotion.active ? portMAX_DELAY :
+                         pdMS_TO_TICKS(gDamageMotion.active ? 16 : 27));
     }
     gDisplayTask = nullptr;
     vTaskDelete(nullptr);

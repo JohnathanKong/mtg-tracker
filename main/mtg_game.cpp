@@ -196,6 +196,24 @@ void refreshCounterView() {
         gView.damageIndices[n] = idx < gOpponentCount ? idx + 1 : 0;
         gView.damageValues[n] = idx < gOpponentCount ? gOpponentDamage[idx] : 0;
     }
+    gView.damageDragTargetPage = -1;
+    for (int n=0;n<3;++n) {
+        gView.damageDragIndices[n]=0;
+        gView.damageDragValues[n]=0;
+    }
+    if (gView.damageDragActive && gView.damageDragOffsetPx!=0) {
+        const int neighbor=gOpponentPage+(gView.damageDragOffsetPx<0?1:-1);
+        if (neighbor>=0 && neighbor<gView.damagePageCount) {
+            gView.damageDragTargetPage=neighbor;
+            for (int n=0;n<3;++n) {
+                const int idx=neighbor*3+n;
+                if (idx<gOpponentCount) {
+                    gView.damageDragIndices[n]=idx+1;
+                    gView.damageDragValues[n]=gOpponentDamage[idx];
+                }
+            }
+        }
+    }
     // Supply the adjacent page's actual live counters during a finger drag.
     // This avoids waiting for a page-change event before rendering both pages.
     gView.dragTileCount = 0;
@@ -616,7 +634,7 @@ void knobStep(int direction) {
 
 void swipe(int direction, int originY, bool vertical) {
     if (gView.screen == MtgScreen::Dashboard) {
-        if (originY >= 185 && originY <= 249) {
+        if (mtg_ui::isDamageSwipeRegion(originY)) {
             const int maxPage = std::max(0, (gOpponentCount - 1) / 3);
             const int target = std::clamp(gOpponentPage + direction, 0, maxPage);
             if (target != gOpponentPage) {
@@ -806,6 +824,8 @@ void task(void *) {
     int touchX = 0, touchY = 0;
     int startX = 0, startY = 0;
     bool draggingCounterPages = false;
+    bool draggingDamagePages = false;
+    int64_t lastDamageDragUs = 0;
     int64_t lastDragDrawUs = 0;
     bool draggingEdit = false;
     int editStartScroll = 0;
@@ -818,6 +838,9 @@ void task(void *) {
     int64_t editMomentumLastUs = 0;
     while (true) {
         if (gReloadPending.exchange(false)) {
+            gView.damageDragActive=false;
+            gView.damageDragOffsetPx=0;
+            draggingDamagePages=false;
             loadDecksFromFlash();
         }
         int direction = 0;
@@ -831,6 +854,8 @@ void task(void *) {
             startX = x; startY = y;
             holdTriggered = false;
             draggingCounterPages = false;
+            draggingDamagePages = false;
+            lastDamageDragUs = 0;
             draggingEdit = false;
             editMomentumVelocity = 0.0f;
             editMomentumPosition = float(gView.editScrollPx);
@@ -880,7 +905,30 @@ void task(void *) {
             // Horizontal swipes move the bottom counter carousel from most
             // of the dashboard, just like the prior gesture handler. Player
             // damage has its own swipe region; EDIT remains a tap target.
-            const bool damageSwipe = startY >= 185 && startY <= 249;
+            const bool damageSwipe = mtg_ui::isDamageSwipeRegion(startY);
+            if (!holdTriggered && gView.screen==MtgScreen::Dashboard &&
+                damageSwipe) {
+                const int dx=x-startX, dy=y-startY;
+                if (!draggingDamagePages && std::abs(dx)>=10 &&
+                    std::abs(dx)>std::abs(dy)) {
+                    draggingDamagePages=true;
+                }
+                if (draggingDamagePages) {
+                    const int offset=mtg_ui::damageDragOffset(
+                        dx,gOpponentPage,gView.damagePageCount);
+                    const int64_t now=esp_timer_get_time();
+                    // Keep active even at offset zero: reversing the finger
+                    // must not be mistaken for releasing the gesture.
+                    if (!gView.damageDragActive ||
+                        (offset!=gView.damageDragOffsetPx &&
+                         (offset==0 || now-lastDamageDragUs>=16000))) {
+                        gView.damageDragActive=true;
+                        gView.damageDragOffsetPx=offset;
+                        lastDamageDragUs=now;
+                        publish();
+                    }
+                }
+            }
             const bool editTarget = mtg_ui::contains(mtg_ui::kEditButton,startX,startY);
             if (gView.screen == MtgScreen::Dashboard && !damageSwipe &&
                 !editTarget && startY >= 42 && startY <= 335 &&
@@ -907,7 +955,7 @@ void task(void *) {
                 }
             }
             // Long hold over LIFE starts a *confirmation*, never an instant reset.
-            if (!holdTriggered && !draggingCounterPages &&
+            if (!holdTriggered && !draggingCounterPages && !draggingDamagePages &&
                 gView.screen == MtgScreen::Dashboard &&
                 startX >= 124 && startX <= 235 &&
                 startY >= 94 && startY <= 153 &&
@@ -921,7 +969,14 @@ void task(void *) {
         if (!currentlyDown && down && !holdTriggered) {
             const int dx = touchX - startX;
             const int dy = touchY - startY;
-            if (draggingCounterPages) {
+            if (draggingDamagePages) {
+                gOpponentPage=mtg_ui::damageReleasePage(dx,gOpponentPage,
+                                                       gView.damagePageCount);
+                gView.damageDragActive=false;
+                gView.damageDragOffsetPx=0;
+                draggingDamagePages=false;
+                publish();
+            } else if (draggingCounterPages) {
                 // A short drag springs back; a committed drag snaps to the
                 // neighbouring page from the finger's actual release offset.
                 const int offset = std::clamp(dx,-mtg_ui::kCarouselTravel,mtg_ui::kCarouselTravel);

@@ -45,6 +45,12 @@ struct MtgGameView {
     int damageValues[3]{};
     int damageIndices[3]{};
     int selectedDamage = -1;
+    // Live horizontal swipe of the independent commander-damage carousel.
+    bool damageDragActive = false;
+    int damageDragOffsetPx = 0;
+    int damageDragTargetPage = -1;
+    int damageDragIndices[3]{};
+    int damageDragValues[3]{};
     // Edit Counters is a pixel-scrolled list, not paginated rows.
     // Scroll position is updated continuously during touch and inertia.
     int editScrollPx = 0;

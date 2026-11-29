@@ -6,6 +6,23 @@ int main() {
     assert(safelyInside(kOptionalRight));
     assert(safelyInside(kEditButton));
     assert(!safelyInside({10,275,120,42}));
+    // Three plaques stay in the exact existing master-art viewport.
+    assert(kDamageLeft==48 && kDamageRight==310);
+    assert(kDamageTop==204 && kDamageBottom==247);
+    assert(kDamageTravel==264);
+    assert(kDamageTravel>kDamageRight-kDamageLeft);
+    assert(damageDragOffset(-100,0,1)==0);
+    assert(damageDragOffset(100,0,2)==0);
+    assert(damageDragOffset(-100,1,2)==0);
+    assert(damageDragOffset(-400,0,2)==-264);
+    assert(damageDragOffset(400,1,2)==264);
+    assert(damageDragOffset(-35,0,2)==-35);
+    assert(damageReleasePage(-67,0,2)==0);
+    assert(damageReleasePage(-68,0,2)==1);
+    assert(damageReleasePage(68,1,2)==0);
+    assert(damageReleasePage(-200,1,2)==1);
+    assert(damageReleasePage(200,0,2)==0);
+    assert(isDamageSwipeRegion(230) && !isDamageSwipeRegion(280));
     assert(kOptionalLeft.x+kOptionalLeft.w < kOptionalRight.x);
     assert(kOptionalRight.x+kOptionalRight.w < kEditButton.x);
 }
