@@ -100,6 +100,35 @@ inline ArtworkHeaderResult parseArtworkHeader(const char *command,ArtworkHeader 
 inline ArtworkHeaderResult parseIconHeader(const char *command,ArtworkHeader &out) {
     return parseImageHeader(command,out,true);
 }
+// CHECK uses the identical strict header validation as the upload.
+inline ArtworkHeaderResult parseCheckHeader(const char *command,ArtworkHeader &out,bool &icon) {
+    if(!command || std::strncmp(command,"MTG1 CHECK ",11)!=0)
+        return ArtworkHeaderResult::Invalid;
+    const char *body=command+11;
+    icon=std::strncmp(body,"ICON ",5)==0;
+    if(!icon && std::strncmp(body,"ART ",4)!=0) return ArtworkHeaderResult::Invalid;
+    char header[96];
+    const int length=std::snprintf(header,sizeof(header),"MTG1 %s",body);
+    if(length<0 || length>=int(sizeof(header))) return ArtworkHeaderResult::Invalid;
+    return parseImageHeader(header,out,icon);
+}
+// Verify the bytes on storage, not a desktop-side cache or a remembered CRC.
+// Bounded read buffer; rejects missing, truncated, oversized or corrupt data.
+inline bool fileMatches(std::FILE *file,std::size_t expected,uint32_t crc) {
+    if(!file) return false;
+    if(std::fseek(file,0,SEEK_END)!=0 || std::ftell(file)!=static_cast<long>(expected) ||
+       std::fseek(file,0,SEEK_SET)!=0) return false;
+    uint8_t buffer[1024];
+    std::size_t remaining=expected;
+    uint32_t running=0xFFFFFFFFu;
+    while(remaining) {
+        const std::size_t want=remaining<sizeof(buffer)?remaining:sizeof(buffer);
+        if(std::fread(buffer,1,want,file)!=want) return false;
+        running=updateCrc(running,buffer,want);
+        remaining-=want;
+    }
+    return std::fgetc(file)==EOF && !std::ferror(file) && (running^0xFFFFFFFFu)==crc;
+}
 // A nonzero eight-digit uppercase CRC identifies the exact RGBA contents.
 inline uint32_t iconReference(const char *s) {
     if(!s) return 0;

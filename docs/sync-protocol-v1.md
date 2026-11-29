@@ -23,7 +23,7 @@ The raw chunk body is **not line terminated**.
 Errors: `MTG1 ERROR <reason>\n`.
 
 - Transfer payload length: 1–65536 UTF-8 bytes.
-- Chunk length: 1–256 bytes; the desktop **waits for every acknowledgement**.
+- Chunk length: 1–1024 bytes; the desktop **waits for every acknowledgement**.
 - CRC: standard IEEE CRC-32 (polynomial 0xEDB88320, initial 0xFFFFFFFF, final XOR 0xFFFFFFFF), 8 uppercase hexadecimal digits.
 - A disconnection or incomplete transfer is **not successful**, regardless of progress bar.
 - The firmware uses a 15-second receive timeout.
@@ -50,7 +50,7 @@ Errors: `MTG1 ERROR <reason>\n`.
 
 Maximum 100 decks. Deck name, ID, commander name, tracker IDs and custom labels
 are limited to 128 UTF-8 bytes. Colors use W/U/B/R/G.
-The desktop intentionally **does not transfer images, deck-list URLs, or gameplay state**.
+The desktop transfers commander artwork and custom icons separately from the JSON. Deck-list URLs and gameplay state are not transferred.
 
 ## Persistent storage
 
@@ -65,11 +65,24 @@ mount may format the `storage` partition and lose any prior device deck
 library. Desktop copies of decks are unaffected. Do not depend on existing
 on-device storage surviving the first ESP-IDF flash.
 
-The desktop builds and syncs separately. This firmware is a headless
-receiver: no touchscreen, rotary encoder, artwork or game UI yet.
+The desktop builds and syncs separately. The firmware includes the game UI, artwork, touchscreen and rotary encoder.
 
 ## Building, flashing and monitoring
 
 See the project [README](../README.md). Use the existing VS Code ESP-IDF
 extension terminal, `build.bat`, **Flash Your Project**, **Monitor Device**.
 Do **not** use GC8 paths or flash its unrelated firmware.
+
+## Incremental asset sync
+New receivers advertise `MTG1 CAPS CHECK CRC32` in response to `MTG1 CAPS CHECK`.
+Before an ART or ICON upload, the desktop sends
+`MTG1 CHECK ART <deck-file-id> 259200 <CRC32>` or
+`MTG1 CHECK ICON <icon-id> 2304 <CRC32>`.
+The receiver checks the actual file length and CRC, then replies
+`MTG1 CHECK SAME <ART|ICON> <id> <CRC32>` or
+`MTG1 CHECK SEND <ART|ICON> <id> <CRC32>`.
+Only SAME with the exact requested ID and checksum skips the upload.
+Missing or damaged files are transferred and verified using the existing
+CHUNK/COMMIT sequence. Checks do not affect the game screen. The desktop
+still commits deck metadata on each sync; old receivers that explicitly
+reject the capability command fall back to full asset uploads.

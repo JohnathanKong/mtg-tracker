@@ -251,3 +251,14 @@ SPIFFS storage budget and unused content-addressed files are retained.
 
 ### Maintenance audit
 Removed the unreachable reset dialog and obsolete editor/standalone icon embeddings (original source artwork is retained). The game task exclusively owns live state and publishes directly through the display's snapshot lock. Deck IDs now retain all 128 protocol bytes. Shared CRC helpers keep streamed transfer, artwork, and save-key calculations identical. New library commits verify referenced icon bytes; existing libraries still open if an icon file is damaged. Failed NVS writes retain dirty state and retry on the normal save interval rather than every input tick. USB reads are batched without changing MTG1 acknowledgments.
+
+### Incremental synchronization and commander damage
+The desktop checks the actual size and CRC32 of stored commander art and
+custom icons before transferring them. Unchanged files are reused; missing,
+modified or damaged files are uploaded. Deck metadata still syncs normally.
+Commander damage increments reduce life by the accepted damage change;
+decrements restore the same amount, within the existing life bounds. Damage
+at its limits does not affect life. Loading saved games, configuring starting
+values and adding/removing opponents never apply damage again. Custom numeric
+counters remain ordinary Edit Counters choices; custom binary emblems remain
+ordinary Active Effects rows.

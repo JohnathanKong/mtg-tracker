@@ -53,5 +53,22 @@ int main() {
     assert(mtg_protocol::iconReference("A1")==0);
     char path[40];mtg_protocol::iconPath(path,0xA1B2C3D4u);
     assert(std::strcmp(path,"/mtg/iA1B2C3D4.rgba")==0);
-    std::cout << "Artwork and icon header parser: all tests passed\n";
+    bool icon=false;
+    assert(mtg_protocol::parseCheckHeader("MTG1 CHECK ART 00000000 259200 00000000",header,icon)==ArtworkHeaderResult::Ok && !icon);
+    assert(mtg_protocol::parseCheckHeader("MTG1 CHECK ICON A1B2C3D4 2304 A1B2C3D4",header,icon)==ArtworkHeaderResult::Ok && icon);
+    assert(mtg_protocol::parseCheckHeader("MTG1 CHECK ICON A1B2C3D4 2304 00000001",header,icon)==ArtworkHeaderResult::Invalid);
+    assert(mtg_protocol::parseCheckHeader("MTG1 CHECK FILE 00000000 259200 00000000",header,icon)==ArtworkHeaderResult::Invalid);
+    assert(mtg_protocol::parseCheckHeader("MTG1 CHECK ART 00000000 1 00000000",header,icon)==ArtworkHeaderResult::WrongSize);
+    std::FILE *file=std::tmpfile();
+    assert(file);
+    assert(std::fwrite(data,1,9,file)==9 && std::fflush(file)==0);
+    assert(mtg_protocol::fileMatches(file,9,0xCBF43926u));
+    assert(!mtg_protocol::fileMatches(file,8,0xCBF43926u));
+    assert(!mtg_protocol::fileMatches(file,10,0xCBF43926u));
+    assert(!mtg_protocol::fileMatches(file,9,0));
+    assert(std::fseek(file,0,SEEK_SET)==0 && std::fputc('X',file)!=EOF && std::fflush(file)==0);
+    assert(!mtg_protocol::fileMatches(file,9,0xCBF43926u));
+    std::fclose(file);
+    assert(!mtg_protocol::fileMatches(nullptr,9,0xCBF43926u));
+    std::cout << "Artwork, icon and incremental sync tests passed\n";
 }

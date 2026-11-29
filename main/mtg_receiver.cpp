@@ -122,16 +122,7 @@ bool validIcon(const cJSON *entry,bool required,bool verifyFile) {
     char path[40];mtg_protocol::iconPath(path,ref);
     FILE *file=std::fopen(path,"rb");
     if(!file) return false;
-    uint8_t buf[256];
-    size_t size=0,n=0;
-    uint32_t crc=0xFFFFFFFFu;
-    while((n=std::fread(buf,1,sizeof(buf),file))>0) {
-        size+=n;
-        if(size>mtg_protocol::kIconBytes) break;
-        crc=mtg_protocol::updateCrc(crc,buf,n);
-    }
-    const bool valid=!std::ferror(file) && size==mtg_protocol::kIconBytes &&
-        (crc^0xFFFFFFFFu)==ref;
+    const bool valid=mtg_protocol::fileMatches(file,mtg_protocol::kIconBytes,ref);
     std::fclose(file);
     return valid;
 }
@@ -411,6 +402,33 @@ void processLine(const char *command) {
         // Keep the legacy capability reply byte-for-byte so older
         // desktop applications can still synchronize decks and artwork.
         reply("MTG1 CAPS ART RGB565 360 360 1024");
+        return;
+    }
+    if(std::strcmp(command,"MTG1 CAPS CHECK")==0) {
+        if(receiving) {reply("MTG1 ERROR BUSY");return;}
+        reply("MTG1 CAPS CHECK CRC32");
+        return;
+    }
+    if(std::strncmp(command,"MTG1 CHECK ",11)==0) {
+        // A read-only check never changes the current screen or deck state.
+        if(receiving) {reply("MTG1 ERROR BUSY");return;}
+        if(!storageReady) {reply("MTG1 ERROR STORAGE");return;}
+        mtg_protocol::ArtworkHeader header;
+        bool icon=false;
+        if(mtg_protocol::parseCheckHeader(command,header,icon)!=mtg_protocol::ArtworkHeaderResult::Ok) {
+            reply("MTG1 ERROR CHECK_HEADER");return;
+        }
+        char path[40];
+        std::snprintf(path,sizeof(path),"/mtg/%c%s.%s",icon?'i':'a',
+            header.id,icon?"rgba":"rgb");
+        FILE *file=std::fopen(path,"rb");
+        const bool same=mtg_protocol::fileMatches(file,header.bytes,header.crc);
+        if(file) std::fclose(file);
+        char output[100];
+        std::snprintf(output,sizeof(output),"MTG1 CHECK %s %s %s %08lX",
+            same?"SAME":"SEND",icon?"ICON":"ART",header.id,
+            static_cast<unsigned long>(header.crc));
+        reply(output);
         return;
     }
     if (std::strcmp(command,"MTG1 CAPS ICON")==0) {

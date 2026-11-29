@@ -16,6 +16,7 @@
 #include "mtg_tracker_order.h"
 #include "mtg_protocol.h"
 #include "mtg_emblems.h"
+#include "mtg_damage_life.h"
 
 #include <algorithm>
 #include <cmath>
@@ -873,14 +874,20 @@ void changeCounter(int direction) {
              gActiveTracker >= 0 && gActiveTracker < int(gTrackers.size()))
         number = &gTrackers[size_t(gActiveTracker)].value;
     if (!number) return;
-    const int maxValue = gView.selected == MtgCounter::CommanderDamage ? 999 : 9999;
-    const int updated = std::clamp(*number + direction,
-                                   gView.selected == MtgCounter::Life ? -999 : 0,
-                                   maxValue);
-    if (*number == updated) return;
+    const bool commanderDamage=gView.selected==MtgCounter::CommanderDamage;
+    const int before=*number;
+    int updated=before;
+    if(commanderDamage) {
+        const auto adjustment=mtg_damage_life::adjust(before,gView.life,direction);
+        updated=adjustment.damage;
+        gView.life=adjustment.life;
+    } else {
+        updated=std::clamp(before+direction,gView.selected==MtgCounter::Life?-999:0,9999);
+    }
+    if(before==updated) return;
     const int64_t now=esp_timer_get_time();
-    gDelta.record(selectedDeltaKey(),updated-*number,now);
-    *number = updated;
+    gDelta.record(selectedDeltaKey(),updated-before,now);
+    *number=updated;
     if (gView.selected == MtgCounter::Dynamic)
         setLegacyValue(gTrackers[size_t(gActiveTracker)].id, updated);
     gDirty = true;

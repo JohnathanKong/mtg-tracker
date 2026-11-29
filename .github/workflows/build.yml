@@ -24,7 +24,9 @@ jobs:
         run: python3 -m unittest discover -s tests -p "test_*.py" -v
       - name: Validate artwork transfer header on native C++ compiler
         run: g++ -std=c++17 -Wall -Wextra -Werror -I main tests/test_art_header.cpp -o /tmp/test_art_header && /tmp/test_art_header
-      - name: Verify binary emblem state persistence and page count
+      - name: Verify linked commander damage and life corrections
+        run: g++ -std=c++17 -Wall -Wextra -Werror -I main tests/test_damage_life.cpp -o /tmp/test_damage_life && /tmp/test_damage_life
+      - name: Verify binary emblem state persistence and popup scrolling
         run: g++ -std=c++17 -Wall -Wextra -Werror -I main tests/test_emblems.cpp -o /tmp/test_emblems && /tmp/test_emblems
       - name: Verify click-aligned rotary pulses
         run: g++ -std=c++17 -Wall -Wextra -Werror -I main tests/test_rotary.cpp -o /tmp/test_rotary && /tmp/test_rotary
