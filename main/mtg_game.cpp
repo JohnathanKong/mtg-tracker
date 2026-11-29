@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "cJSON.h"
@@ -62,14 +63,22 @@ struct StoredCounters {
     StoredCounter items[kMaxActiveCounters]{};
 };
 const CounterDef kCatalog[] = {
-    {"commander_deaths", "Commander Deaths"}, {"commander_damage", "Commander Damage"},
+    {"commander_damage", "Commander Damage"},
     {"poison", "Poison"}, {"rad", "Radiation"}, {"experience", "Experience"},
     {"energy", "Energy"}, {"treasures", "Treasures"}, {"storm", "Storm"},
-    {"tickets", "Tickets"}, {"speed", "Speed"}, {"ring", "Ring Temptation"},
-    {"dungeon", "Dungeon"}, {"monarch", "Monarch"}, {"initiative", "Initiative"},
+    {"speed", "Speed"}, {"ring", "Ring Temptation"},
+    {"monarch", "Monarch"},
     {"citys_blessing", "City Blessing"}, {"day_night", "Day Night"},
     {"emblems", "Emblems"}, {"mana_pool", "Mana Pool"}, {"turn", "Turn"}
 };
+// Retired built-in IDs must not reappear from old synced decks or NVS.
+constexpr bool isRetiredTracker(std::string_view id) {
+    return id == "commander_deaths" || id == "tickets" ||
+           id == "dungeon" || id == "initiative";
+}
+static_assert(isRetiredTracker("commander_deaths") && isRetiredTracker("tickets") &&
+              isRetiredTracker("dungeon") && isRetiredTracker("initiative"));
+static_assert(!isRetiredTracker("commander_damage") && !isRetiredTracker("custom-1"));
 bool isPermanent(const std::string &id) {
     return id == "life" || id == "commander_casts" ||
            id == "commander_damage";
@@ -153,7 +162,7 @@ void refreshAvailable() {
     // Keep the list in a stable order when checking and unchecking entries.
     // Moving options after each tap would make the touchscreen frustrating.
     auto append = [&](const std::string &id, const std::string &label) {
-        if (isPermanent(id)) return;
+        if (isPermanent(id) || isRetiredTracker(id)) return;
         for (const CounterDef &existing : gAvailable)
             if (existing.id == id) return;
         gAvailable.push_back({id, label});
@@ -273,7 +282,8 @@ void rebuildDefaults() {
     if (gActiveDeckIndex < 0 || gActiveDeckIndex >= int(gDecks.size())) return;
     for (const auto &definition : gDecks[size_t(gActiveDeckIndex)].defaults) {
         if (gTrackers.size() >= kMaxActiveCounters) break;
-        if (!isPermanent(definition.id) && !alreadyActive(definition.id))
+        if (!isPermanent(definition.id) && !isRetiredTracker(definition.id) &&
+            !alreadyActive(definition.id))
             gTrackers.push_back({definition.id, definition.label,
                                  legacyValue(definition.id), false});
     }
@@ -373,7 +383,7 @@ void loadState(const std::string &id) {
                         known = &definition;
                         break;
                     }
-            if (!known || isPermanent(known->id)) continue;
+            if (!known || isPermanent(known->id) || isRetiredTracker(known->id)) continue;
             ActiveCounter counter{known->id, known->label, stored.value,
                                   (stored.temporary & 1u) != 0};
             setLegacyValue(counter.id, counter.value);
@@ -407,7 +417,8 @@ void loadState(const std::string &id) {
             if (found || gActiveDeckIndex < 0 ||
                 gActiveDeckIndex >= int(gDecks.size())) continue;
             for (const auto &definition : gDecks[size_t(gActiveDeckIndex)].custom) {
-                if (crcId(definition.id) == stored.idHash &&
+                if (!isRetiredTracker(definition.id) &&
+                    crcId(definition.id) == stored.idHash &&
                     !alreadyActive(definition.id)) {
                     gTrackers.push_back({definition.id, definition.label,
                                          stored.value, true});
@@ -483,14 +494,15 @@ bool loadDecksFromFlash() {
         cJSON_ArrayForEach(entry, custom) {
             const cJSON *cid = cJSON_GetObjectItemCaseSensitive(entry, "id");
             const cJSON *label = cJSON_GetObjectItemCaseSensitive(entry, "label");
-            if (cJSON_IsString(cid) && cJSON_IsString(label))
+            if (cJSON_IsString(cid) && cJSON_IsString(label) &&
+                !isRetiredTracker(cid->valuestring))
                 d.custom.push_back({cid->valuestring, label->valuestring});
         }
         const cJSON *trackers = cJSON_GetObjectItemCaseSensitive(item, "trackers");
         cJSON_ArrayForEach(entry, trackers) {
             if (!cJSON_IsString(entry)) continue;
             const std::string trackerId = entry->valuestring;
-            if (isPermanent(trackerId)) continue;
+            if (isPermanent(trackerId) || isRetiredTracker(trackerId)) continue;
             std::string label = labelFor(trackerId);
             for (const auto &definition : d.custom)
                 if (definition.id == trackerId) { label = definition.label; break; }
