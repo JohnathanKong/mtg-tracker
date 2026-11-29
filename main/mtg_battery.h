@@ -28,6 +28,80 @@ constexpr int estimatePercent(int mv) {
     return kUnknown;
 }
 
+// Display-only discharge filter. The raw calibrated history is untouched.
+// Observe one reading every five seconds. Seed from three valid battery
+// readings, then use a rolling median of five. A brief load sag cannot
+// permanently lower the display; a sustained sag can. During an unplugged
+// session the estimate never rises just because the load relaxes.
+struct DischargeFilter {
+    int displayed=kUnknown;
+    int window[5]{};
+    unsigned count=0,next=0,dropTicks=0,usbTicks=0,invalidTicks=0;
+    void clearWindow() {
+        count=next=dropTicks=0;
+    }
+    int observe(int mv) {
+        const int estimate=estimatePercent(mv);
+        if(estimate==kUsb) {
+            invalidTicks=0;
+            // Require confirmation before abandoning an established
+            // discharge session. One high spike must not reset it.
+            if(displayed==kUsb || (!count && displayed==kUnknown) || ++usbTicks>=2) {
+                displayed=kUsb;
+                clearWindow();
+                usbTicks=0;
+            }
+            return displayed;
+        }
+        usbTicks=0;
+        if(estimate==kUnknown) {
+            // Keep the last estimate through at most two missed readings.
+            if(++invalidTicks>=3) {
+                displayed=kUnknown;
+                clearWindow();
+                invalidTicks=3;
+            }
+            return displayed;
+        }
+        invalidTicks=0;
+        if(displayed==kUsb) {
+            displayed=kUnknown;
+            clearWindow();
+        }
+        window[next]=estimate;
+        next=(next+1)%5;
+        if(count<5) ++count;
+        if(count<3) return displayed;
+        int sorted[5]{};
+        for(unsigned i=0;i<count;++i) {
+            int j=static_cast<int>(i);
+            while(j>0 && sorted[j-1]>window[i]) {
+                sorted[j]=sorted[j-1];
+                --j;
+            }
+            sorted[j]=window[i];
+        }
+        const int target=sorted[(count-1)/2];
+        if(displayed==kUnknown) {
+            displayed=target;
+            dropTicks=0;
+        } else if(target<=10 && target<displayed) {
+            // Don't conceal a sustained low-battery indication behind
+            // the normal rate limit.
+            displayed=target;
+            dropTicks=0;
+        } else if(target<=displayed-2) {
+            if(++dropTicks>=3) {
+                --displayed;
+                dropTicks=0;
+            }
+        } else {
+            dropTicks=0;
+        }
+        return displayed;
+    }
+};
+
 // Keep the diagnostic history in
 // RAM, not flash, and return oldest-to-newest even after ring wrap.
 template<std::size_t Capacity> struct History {

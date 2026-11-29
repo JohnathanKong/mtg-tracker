@@ -211,3 +211,18 @@ may be regulated and unsuitable for estimating state of charge.
 The updated diagnostic requests a fixed snapshot and then retrieves individual
 indexed samples with retries. Rebuild and flash the updated firmware before
 running the updated script.
+
+#### Battery display stabilization
+
+The 32 ADC conversions are spread across about 620 ms, once every five
+seconds. Raw calibrated samples are still retained for diagnosis. The
+display waits for three valid battery samples after unplugging (roughly
+10–16 seconds), then uses a rolling median of up to five readings. During
+discharge the shown percentage cannot rise due to voltage recovery and
+normally falls at most one point per 15 seconds with a two-point deadband.
+A sustained estimate of 10% or less bypasses that rate limit. A USB-like
+voltage must be confirmed on two successive samples during discharge;
+three consecutive invalid measurements restore the unknown indication.
+A new battery session after USB is estimated afresh. This is a stable
+voltage estimate, not a calibrated fuel gauge: the 4.2 V full-charge
+endpoint is unchanged pending actual measurements from the user's device.

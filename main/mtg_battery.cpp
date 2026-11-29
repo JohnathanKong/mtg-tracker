@@ -14,6 +14,9 @@ constexpr char kTag[]="mtg_battery";
 constexpr adc_channel_t kChannel=ADC_CHANNEL_0; // ESP32-S3 ADC1_CH0 = GPIO1
 constexpr adc_atten_t kAttenuation=ADC_ATTEN_DB_12;
 constexpr int kSamples=32;
+// Spread each burst across different display/CPU load phases instead of
+// reading all 32 conversions back-to-back in a few milliseconds.
+constexpr unsigned kSampleSpacingMs=20;
 mtg_battery::History<mtg_battery::kCapacity> gHistory;
 int gStatus=mtg_battery::kUnknown;
 portMUX_TYPE gLock=portMUX_INITIALIZER_UNLOCKED;
@@ -50,10 +53,12 @@ void sampleTask(void *) {
         ESP_LOGW(kTag,"Calibration unavailable: %s; recording raw ADC only",esp_err_to_name(err));
     }
     ESP_LOGI(kTag,"GPIO1 diagnostic started; divider input is not yet verified as VBAT");
+    mtg_battery::DischargeFilter filter;
     TickType_t lastWake=xTaskGetTickCount();
     for(;;) {
         int rawSum=0,rawCount=0,mvSum=0,mvCount=0;
         for(int i=0;i<kSamples;++i) {
+            if(i) vTaskDelay(pdMS_TO_TICKS(kSampleSpacingMs));
             int raw=0;
             if(adc_oneshot_read(unit,kChannel,&raw)!=ESP_OK) continue;
             rawSum+=raw;
@@ -71,12 +76,13 @@ void sampleTask(void *) {
             sample.pinMv=(mvSum+mvCount/2)/mvCount;
             sample.senseMv=mtg_battery::dividerInputMv(sample.pinMv);
         }
+        const int status=filter.observe(sample.senseMv);
         taskENTER_CRITICAL(&gLock);
         gHistory.push(sample);
-        gStatus=mtg_battery::estimatePercent(sample.senseMv);
+        gStatus=status;
         taskEXIT_CRITICAL(&gLock);
-        ESP_LOGI(kTag,"uptime=%lu s raw=%d pin=%d mV divider_input=%d mV",
-                 static_cast<unsigned long>(sample.uptimeSec),sample.raw,sample.pinMv,sample.senseMv);
+        ESP_LOGI(kTag,"uptime=%lu s raw=%d pin=%d mV divider_input=%d mV shown=%d",
+                 static_cast<unsigned long>(sample.uptimeSec),sample.raw,sample.pinMv,sample.senseMv,status);
         vTaskDelayUntil(&lastWake,pdMS_TO_TICKS(mtg_battery::kIntervalMs));
     }
 }
