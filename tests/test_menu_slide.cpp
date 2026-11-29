@@ -15,6 +15,19 @@ int main() {
             assert(out[x]==(s.outgoing?old[s.x]:next[s.x]));
         }
     }
+    // Incoming menu starts below the old dashboard and rises, never
+    // replacing the old screen from top to bottom.
+    std::array<uint16_t,12> dashboard{},menu{},screen{};
+    for(int i=0;i<12;++i) {dashboard[i]=100+i;menu[i]=200+i;}
+    for(int moved=0;moved<=4;++moved) {
+        upward(screen.data(),dashboard.data(),menu.data(),3,4,moved);
+        for(int y=0;y<4;++y) for(int x=0;x<3;++x) {
+            const int source=y+moved;
+            assert(screen[y*3+x]==(source<4?dashboard[source*3+x]:menu[(source-4)*3+x]));
+        }
+    }
+    assert(offset(kFirstMotionUs,1)<360);
+    assert(offset(kFirstMotionUs,1)>0);
     assert(offset(0,1)==360 && offset(0,-1)==-360);
     assert(offset(90000,1)==180 && offset(90000,-1)==-180);
     assert(offset(180000,1)==0 && offset(999999,-1)==0);

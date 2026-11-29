@@ -1011,8 +1011,6 @@ void task(void *) {
     float editMomentumPosition = 0.0f;
     int64_t editMomentumLastUs = 0;
     int64_t lastBatteryCheckUs=0;
-    int menuPendingDirection=0;
-    int64_t menuStepDueUs=0;
     while (true) {
         if (gReloadPending.exchange(false)) {
             gView.damageDragActive=false;
@@ -1021,24 +1019,10 @@ void task(void *) {
             loadDecksFromFlash();
         }
         int direction = 0;
-        if(gView.screen==MtgScreen::ChooseDeck) {
-            // Same debounced, completed detent events as the life counter.
-            // Allow the mechanical click to settle before moving the deck.
-            const int64_t now=esp_timer_get_time();
-            if(menuPendingDirection && now>=menuStepDueUs) {
-                knobStep(menuPendingDirection);
-                menuPendingDirection=0;
-            }
-            if(!menuPendingDirection && gRotaryEvents &&
-                xQueueReceive(gRotaryEvents,&direction,0)==pdTRUE) {
-                menuPendingDirection=direction;
-                menuStepDueUs=now+40000;
-            }
-        } else {
-            menuPendingDirection=0;
-            while(gRotaryEvents && xQueueReceive(gRotaryEvents,&direction,0)==pdTRUE)
-                knobStep(direction);
-        }
+        // Exactly the same completed-detent queue for deck selection and
+        // gameplay counters. No menu-specific settling timer or backlog.
+        while(gRotaryEvents && xQueueReceive(gRotaryEvents,&direction,0)==pdTRUE)
+            knobStep(direction);
 
         int x = 0, y = 0;
         const bool currentlyDown = touchPoint(x, y);

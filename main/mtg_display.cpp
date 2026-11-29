@@ -78,6 +78,24 @@ int64_t gMenuStartedUs=0;
 int gMenuDirection=1;
 int gMenuFrames=0;
 int gMenuLastShift=0;
+// Two optional full frames for the dashboard -> menu vertical transition.
+uint16_t *gNavOutgoing=nullptr,*gNavIncoming=nullptr;
+bool gNavSliding=false;
+int64_t gNavStartedUs=0;
+int gNavLastMoved=0;
+struct MenuContentKey {
+    char id[96]{},name[64]{};
+    uint32_t revision=0;
+    int deckCount=0;
+    bool valid=false;
+};
+MenuContentKey gMenuKeys[2]{};
+bool menuContentMatches(int slot,const MtgGameView &view) {
+    const auto &key=gMenuKeys[slot];
+    return key.valid && key.revision==view.artworkRevision &&
+        (key.deckCount==0)==(view.deckCount==0) &&
+        std::strcmp(key.id,view.deckId)==0 && std::strcmp(key.name,view.deckName)==0;
+}
 constexpr int kMenuArtRows=205,kMenuNameTop=177,kMenuNameRows=25;
 struct MenuRun { uint16_t y,x,length; bool blend; };
 std::vector<MenuRun> gMenuRuns;
@@ -1135,6 +1153,8 @@ void prepareMenuShell(bool saved) {
     gMenuShellSaved=saved;
 }
 void prepareMenuContent(const MtgGameView &view) {
+    // Revisiting the previous deck needs no flash read or font rasterization.
+    if(menuContentMatches(0,view)) return;
     loadArtFor(view);
     if(gHasArt) std::memcpy(gMenuArt[0],gArt,360u*kMenuArtRows*2u);
     else {
@@ -1160,6 +1180,12 @@ void prepareMenuContent(const MtgGameView &view) {
         const uint16_t rgb=uint16_t((p>>8)|(p<<8));
         gMenuNames[0][i]=uint8_t((((rgb>>5)&63)*255+31)/63);
     }
+    auto &key=gMenuKeys[0];
+    std::snprintf(key.id,sizeof(key.id),"%s",view.deckId);
+    std::snprintf(key.name,sizeof(key.name),"%s",view.deckName);
+    key.revision=view.artworkRevision;
+    key.deckCount=view.deckCount;
+    key.valid=true;
 }
 // Two memcpy operations at most for each transparent span. Partial-alpha
 // trim is blended only where needed. The artwork never moves the mask.
@@ -1789,6 +1815,15 @@ bool initDisplayHardware() {
             heap_caps_free(gMenuNames[i]);gMenuNames[i]=nullptr;
         }
     }
+    gNavOutgoing=static_cast<uint16_t *>(heap_caps_malloc(
+        360u*360u*2u,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
+    gNavIncoming=static_cast<uint16_t *>(heap_caps_malloc(
+        360u*360u*2u,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
+    if(!gNavOutgoing || !gNavIncoming) {
+        heap_caps_free(gNavOutgoing);gNavOutgoing=nullptr;
+        heap_caps_free(gNavIncoming);gNavIncoming=nullptr;
+        ESP_LOGW(kTag,"Vertical navigation cache unavailable; static fallback");
+    }
     if (!initAaFonts())
         ESP_LOGW(kTag, "Antialiased serif font atlas unavailable; using GFX fallback");
     if (!gTransferDone || !gDmaStrip || !gFrame) {
@@ -1884,10 +1919,30 @@ void displayTask(void *) {
                 previous.game.deckCount!=snapshot.game.deckCount ||
                 previous.game.deckIndex!=snapshot.game.deckIndex;
             const bool shellChanged=!oldMenu || previous.game.menuSaved!=snapshot.game.menuSaved;
-            if(!menuCacheAvailable()) {
+            const bool enteringUp=!oldMenu && hadFrame && previous.gameMode &&
+                previous.game.screen==MtgScreen::Dashboard &&
+                gNavOutgoing && gNavIncoming;
+            const bool interruptedNav=gNavSliding && (identityChanged || shellChanged);
+            if(interruptedNav) {
+                // Restore the clean menu before processing a rotary turn.
+                std::memcpy(gFrame,gNavIncoming,360u*360u*2u);
+                gNavSliding=false;
+            }
+            if(enteringUp)
+                std::memcpy(gNavOutgoing,gFrame,360u*360u*2u);
+            if(gNavSliding && !identityChanged && !shellChanged) {
+                const int moved=360-mtg_menu_slide::offset(
+                    esp_timer_get_time()-gNavStartedUs,1);
+                if(moved!=gNavLastMoved) {
+                    mtg_menu_slide::upward(gFrame,gNavOutgoing,gNavIncoming,360,360,moved);
+                    if(!presentRows(0,360)) break;
+                    gNavLastMoved=moved;
+                }
+                if(moved==360) gNavSliding=false;
+            } else if(!menuCacheAvailable()) {
                 if(identityChanged || shellChanged || !hadFrame) {
                     drawMainMenu(snapshot.game);
-                    if(!presentRows(0,360)) break;
+                    if(!enteringUp && !presentRows(0,360)) break;
                 }
             } else if(identityChanged || shellChanged || !gMenuCacheValid) {
                 const int64_t prepStart=esp_timer_get_time();
@@ -1900,8 +1955,9 @@ void displayTask(void *) {
                 if(animate) {
                     std::swap(gMenuArt[0],gMenuArt[1]);
                     std::swap(gMenuNames[0],gMenuNames[1]);
+                    std::swap(gMenuKeys[0],gMenuKeys[1]);
                 }
-                const bool full=!gMenuCacheValid || shellChanged ||
+                const bool full=interruptedNav || !gMenuCacheValid || shellChanged ||
                     previous.game.deckCount==0 || snapshot.game.deckCount==0;
                 if(!gMenuCacheValid || gMenuShellSaved!=snapshot.game.menuSaved)
                     prepareMenuShell(snapshot.game.menuSaved);
@@ -1912,13 +1968,16 @@ void displayTask(void *) {
                 gMenuDirection=snapshot.game.menuDirection<0?-1:1;
                 gMenuSliding=animate;
                 gMenuFrames=0;
-                gMenuLastShift=animate?gMenuDirection*360:0;
+                gMenuLastShift=animate?
+                    mtg_menu_slide::offset(mtg_menu_slide::kFirstMotionUs,gMenuDirection):0;
                 drawCachedMenuFrame(gMenuLastShift);
-                // The animation clock starts AFTER asset loading and the
-                // initial transfer, so an expensive setup cannot skip it.
-                if(!presentRows(full?0:gMenuTop,full?360:std::max(gMenuBottom,220))) break;
-                gMenuStartedUs=esp_timer_get_time();
-                ESP_LOGI(kTag,"Menu setup %ld ms",static_cast<long>((gMenuStartedUs-prepStart)/1000));
+                // First transfer already contains motion; never send a
+                // duplicate outgoing frame and then wait another tick.
+                gMenuStartedUs=esp_timer_get_time()-(animate?mtg_menu_slide::kFirstMotionUs:0);
+                if(!enteringUp &&
+                    !presentRows(full?0:gMenuTop,full?360:std::max(gMenuBottom,220))) break;
+                ESP_LOGI(kTag,"Menu setup %ld ms",
+                    static_cast<long>((esp_timer_get_time()-prepStart)/1000));
             } else if(gMenuSliding) {
                 const int shift=mtg_menu_slide::offset(esp_timer_get_time()-gMenuStartedUs,gMenuDirection);
                 if(shift!=gMenuLastShift) {
@@ -1933,15 +1992,27 @@ void displayTask(void *) {
                         static_cast<long>((esp_timer_get_time()-gMenuStartedUs)/1000));
                 }
             }
+            if(enteringUp) {
+                // Cache the finished menu and move it from the bottom
+                // toward the top, in the same direction as the swipe.
+                std::memcpy(gNavIncoming,gFrame,360u*360u*2u);
+                gNavLastMoved=360-mtg_menu_slide::offset(mtg_menu_slide::kFirstMotionUs,1);
+                mtg_menu_slide::upward(gFrame,gNavOutgoing,gNavIncoming,360,360,gNavLastMoved);
+                gNavStartedUs=esp_timer_get_time()-mtg_menu_slide::kFirstMotionUs;
+                gNavSliding=true;
+                if(!presentRows(0,360)) break;
+            }
             gDamageMotion.active=false;
             gBottomAnimation=BottomAnimation::None;
             drawnGeneration=snapshot.generation;
             previous=snapshot;
             hadFrame=true;
-            ulTaskNotifyTake(pdTRUE,gMenuSliding?std::max<TickType_t>(1,pdMS_TO_TICKS(5)):portMAX_DELAY);
+            ulTaskNotifyTake(pdTRUE,(gMenuSliding || gNavSliding)?
+                std::max<TickType_t>(1,pdMS_TO_TICKS(5)):portMAX_DELAY);
             continue;
         }
         gMenuSliding=false;
+        gNavSliding=false;
         gMenuCacheValid=false;
         if (changed) {
             DirtyRows dirty = calculateDamage(previous, snapshot, hadFrame);
