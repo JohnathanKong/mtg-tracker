@@ -148,6 +148,15 @@ bool validateDocument(const char *content, size_t size, int &deckCount) {
                 valid = false; break;
             }
 
+            const cJSON *values=cJSON_GetObjectItemCaseSensitive(deck,"startingValues");
+            if(values && !cJSON_IsObject(values)) { valid=false; break; }
+            const cJSON *v=nullptr;
+            if(values) cJSON_ArrayForEach(v,values) {
+                if(!v->string || std::strlen(v->string)>128 || !cJSON_IsNumber(v) ||
+                   v->valuedouble < -999 || v->valuedouble > 9999 ||
+                   v->valuedouble != v->valueint) { valid=false; break; }
+            }
+            if(!valid) break;
             const cJSON *entry = nullptr;
             cJSON_ArrayForEach(entry, colors) {
                 if (!validText(entry) ||
@@ -323,7 +332,7 @@ void processLine(const char *command) {
     if (std::strcmp(command, "MTG1 HELLO") == 0) {
         if (receiving) abortTransfer();
         reply("MTG1 READY 1");
-        mtg_display_show(MthStatus::Ready, shownDeckCount);
+        // A handshake alone must not replace the main menu or a live game.
         return;
     }
     if (std::strcmp(command, "MTG1 CAPS") == 0) {
@@ -530,9 +539,9 @@ extern "C" void app_main(void) {
     const bool lcdTaskStarted = mtg_display_init();
     setupStorage();
     shownDeckCount = storedDeckCount();
-    if (storageReady) mtg_game_start();
     mtg_display_show(storageReady ? MthStatus::Ready : MthStatus::StorageError,
                      shownDeckCount);
+    if (storageReady) mtg_game_start();
     ESP_LOGI("mtg", "MTG1 USB receiver ready, storage=%d, lcd_task=%d, decks=%d",
              int(storageReady), int(lcdTaskStarted), shownDeckCount);
 

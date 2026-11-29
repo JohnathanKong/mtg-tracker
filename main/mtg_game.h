@@ -31,6 +31,8 @@ struct MtgGameView {
     uint8_t activeEffects = 0; // Monarch, City's Blessing, unlimited hand size.
     int batteryPercent = -1;   // Estimated percent, -1 unknown, -2 USB supply.
     int deckIndex = 0, deckCount = 0;
+    bool menuSaved=false;
+    int menuDirection=0; // Knob direction, including wraparound.
     char deckName[64]{};
     char commander[64]{};
     char deckId[96]{};

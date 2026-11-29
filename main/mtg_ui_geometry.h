@@ -9,6 +9,10 @@ constexpr Rect kOptionalRight{153,264,88,32};
 constexpr Rect kEditButton{250,264,47,32};
 constexpr Rect kPlayers[3]={{48,204,87,44},{136,204,87,44},{224,204,87,44}};
 constexpr Rect kLife{135,111,90,43};
+// Exact native button bounds from the two approved menu art assets.
+constexpr Rect kMenuStart{65,250,230,45};
+constexpr Rect kMenuStartSaved{74,237,212,36};
+constexpr Rect kMenuCancel{82,275,196,35};
 // Temporary badge in the artwork only, clear of the fixed HUD and SYNC ART.
 constexpr Rect kDelta{135,24,90,30};
 // Repurpose the existing CASTS / TAX plaques, without moving their borders.

@@ -11,6 +11,11 @@ int main() {
     assert(!contains(kEffectsPlaque,180,164));
     assert(!contains(kBatteryPlaque,82,164));
     assert(!contains(kEffectsPlaque,180,40));
+    assert(contains(kMenuStart,180,271));
+    assert(contains(kMenuStartSaved,180,251));
+    assert(contains(kMenuCancel,180,293));
+    assert(!contains(kMenuStartSaved,180,293));
+    assert(!contains(kMenuCancel,180,251));
     assert(safelyInside(kOptionalLeft));
     assert(safelyInside(kOptionalRight));
     assert(safelyInside(kEditButton));

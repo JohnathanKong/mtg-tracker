@@ -46,6 +46,7 @@ struct CounterDef { std::string id, label; };
 struct DeckMeta {
     std::string id, name, commander;
     std::vector<CounterDef> defaults, custom;
+    std::vector<std::pair<std::string,int>> startingValues;
 };
 struct ActiveCounter {
     std::string id, label;
@@ -304,6 +305,22 @@ void rebuildDefaults() {
     }
 }
 
+int startingValue(const DeckMeta &deck,const std::string &id) {
+    for(const auto &entry:deck.startingValues)
+        if(entry.first==id) return entry.second;
+    return id=="life"?40:0;
+}
+bool hasSavedGame(const std::string &id) {
+    nvs_handle_t handle;
+    if(nvs_open("mtg_game",NVS_READONLY,&handle)!=ESP_OK) return false;
+    char key[16]; nvsKey(key,id);
+    Saved save;size_t length=sizeof(save);
+    const bool valid=nvs_get_blob(handle,key,&save,&length)==ESP_OK &&
+        length==sizeof(save) && save.magic==0x4D544731;
+    nvs_close(handle);
+    return valid;
+}
+
 void writeState() {
     if (gDecks.empty() || gActiveDeckIndex < 0 ||
         gActiveDeckIndex >= int(gDecks.size())) return;
@@ -478,23 +495,65 @@ void publish() {
     mtg_display_showGame(snapshot);
 }
 
-void selectDeck(int index) {
-    if (index < 0 || index >= int(gDecks.size())) return;
-    gDelta.clear(); // Even if the new deck selects the same counter kind.
-    if (gDirty) writeState();
-    gActiveDeckIndex = index;
-    gView.deckIndex = index;
-    gView.deckCount = int(gDecks.size());
-    const DeckMeta &deck = gDecks[size_t(index)];
-    std::snprintf(gView.deckId, sizeof(gView.deckId), "%s", deck.id.c_str());
-    std::snprintf(gView.deckName, sizeof(gView.deckName), "%s", deck.name.c_str());
-    std::snprintf(gView.commander, sizeof(gView.commander), "%s", deck.commander.c_str());
-    gView.selected = MtgCounter::Life;
-    gView.screen = MtgScreen::Dashboard;
-    gView.artworkRevision = gArtworkRevision;
-    loadState(deck.id);
-    gDirty = true; // Save active deck choice even if counters remain unchanged
-    gLastChange = esp_timer_get_time();
+// Previewing is read-only: deck ID/name/artwork may change without touching
+// the active game's counters or creating a saved game.
+void previewDeck(int index,int direction=0) {
+    if(index<0 || index>=int(gDecks.size())) return;
+    const DeckMeta &deck=gDecks[size_t(index)];
+    gView.deckIndex=index;
+    gView.deckCount=int(gDecks.size());
+    std::snprintf(gView.deckId,sizeof(gView.deckId),"%s",deck.id.c_str());
+    std::snprintf(gView.deckName,sizeof(gView.deckName),"%s",deck.name.c_str());
+    std::snprintf(gView.commander,sizeof(gView.commander),"%s",deck.commander.c_str());
+    gView.artworkRevision=gArtworkRevision;
+    gView.menuSaved=hasSavedGame(deck.id);
+    gView.menuDirection=direction;
+    gView.screen=MtgScreen::ChooseDeck;
+    publish();
+}
+void openMainMenu() {
+    if(gDirty) writeState();
+    if(gDirty) return; // Don't risk discarding a game after a failed save.
+    const int index=std::max(0,gActiveDeckIndex);
+    gActiveDeckIndex=-1;
+    gView.dragActive=false;
+    gView.damageDragActive=false;
+    previewDeck(index);
+}
+void selectDeck(int index,bool newGame) {
+    if(index<0 || index>=int(gDecks.size())) return;
+    if(gDirty) writeState();
+    if(gDirty) return;
+    const DeckMeta &deck=gDecks[size_t(index)];
+    if(!newGame && !hasSavedGame(deck.id)) return;
+    gActiveDeckIndex=index;
+    gDelta.clear();
+    gView.selected=MtgCounter::Life;
+    gView.screen=MtgScreen::Dashboard;
+    gView.menuDirection=0;
+    if(newGame) {
+        gView.life=startingValue(deck,"life");
+        gView.poison=gView.rad=gView.damage=gView.casts=gView.deaths=0;
+        gView.activeEffects=0;
+        gOpponentCount=3;
+        gOpponentPage=0;
+        gOpponentSelected=-1;
+        for(int &damage:gOpponentDamage) damage=0;
+        for(int i=0;i<gOpponentCount;++i)
+            gOpponentDamage[i]=startingValue(deck,"commander_damage");
+        rebuildDefaults();
+        for(auto &entry:gTrackers) {
+            entry.value=startingValue(deck,entry.id);
+            setLegacyValue(entry.id,entry.value);
+        }
+        gActiveTracker=-1;
+        gView.page=0;
+        gView.editScrollPx=0;
+    } else loadState(deck.id);
+    gView.menuSaved=true;
+    gDirty=true;
+    gLastChange=esp_timer_get_time();
+    writeState(); // Persist explicit start/resume immediately, never on browse.
     publish();
 }
 
@@ -517,6 +576,7 @@ bool loadDecksFromFlash() {
     ++gArtworkRevision;
     gView.artworkRevision = gArtworkRevision;
     if (gDirty) writeState();
+    if (gDirty) { cJSON_Delete(root); return false; }
     gDecks.clear();
     const cJSON *item = nullptr;
     cJSON_ArrayForEach(item, arr) {
@@ -550,6 +610,18 @@ bool loadDecksFromFlash() {
                 if (definition.id == trackerId) { duplicate = true; break; }
             if (!duplicate) d.defaults.push_back({trackerId, label});
         }
+        const cJSON *values=cJSON_GetObjectItemCaseSensitive(item,"startingValues");
+        const cJSON *value=nullptr;
+        if(cJSON_IsObject(values)) cJSON_ArrayForEach(value,values) {
+            if(!value->string || !cJSON_IsNumber(value)) continue;
+            const std::string key=value->string;
+            const bool selected=std::any_of(d.defaults.begin(),d.defaults.end(),
+                [&](const CounterDef &def){return def.id==key;});
+            if(key!="life" && key!="commander_damage" && !selected) continue;
+            const int minimum=key=="life"?-999:0;
+            const int maximum=key=="commander_damage"?999:9999;
+            d.startingValues.emplace_back(key,std::clamp(value->valueint,minimum,maximum));
+        }
         gDecks.push_back(std::move(d));
     }
     cJSON_Delete(root);
@@ -578,7 +650,8 @@ bool loadDecksFromFlash() {
     for (size_t i = 0; i < gDecks.size(); ++i)
         if (gDecks[i].id == target) { index = int(i); break; }
     gDirty = false;
-    selectDeck(index);
+    gActiveDeckIndex=-1;
+    previewDeck(index);
     ESP_LOGI(kTag, "Loaded %d decks, active: %s",
              int(gDecks.size()), gView.deckName);
     return true;
@@ -681,9 +754,13 @@ void changeCounter(int direction) {
 }
 
 void knobStep(int direction) {
-    // Touch navigates; completed rotary pulses change only selected values.
-    if (gDecks.empty() || gView.screen != MtgScreen::Dashboard) return;
-    changeCounter(direction);
+    if(gDecks.empty()) return;
+    if(gView.screen==MtgScreen::ChooseDeck) {
+        const int count=int(gDecks.size());
+        if(count>1) previewDeck((gView.deckIndex+direction+count)%count,direction);
+        return;
+    }
+    if(gView.screen==MtgScreen::Dashboard) changeCounter(direction);
 }
 
 void swipe(int direction, int originY, bool vertical) {
@@ -704,14 +781,6 @@ void swipe(int direction, int originY, bool vertical) {
         // the live touch position in the game task.
         (void)vertical;
         return;
-    } else if (gView.screen == MtgScreen::ChooseDeck && !gDecks.empty()) {
-        int index = (gView.deckIndex + direction) % int(gDecks.size());
-        if (index < 0) index += int(gDecks.size());
-        gView.deckIndex = index;
-        const DeckMeta &d = gDecks[size_t(index)];
-        std::snprintf(gView.deckName, sizeof(gView.deckName), "%s", d.name.c_str());
-        std::snprintf(gView.commander, sizeof(gView.commander), "%s", d.commander.c_str());
-        publish();
     }
 }
 
@@ -758,31 +827,11 @@ void tap(int x, int y) {
         }
         return;
     }
-    if (gView.screen == MtgScreen::ConfirmReset) {
-        if (x >= 73 && x <= 175 && y >= 196 && y <= 247) {
-            gView.life = 40;
-            gView.activeEffects=0;
-            gView.poison = gView.rad = gView.damage = gView.casts = gView.deaths = 0;
-            // New games start with exactly three opponents and no damage dealt.
-            gOpponentCount = 3;
-            gOpponentPage = 0;
-            gOpponentSelected = -1;
-            for (int &damage : gOpponentDamage) damage = 0;
-            // Keep Windows defaults, discard only game-added counters.
-            rebuildDefaults();
-            gActiveTracker = -1;
-            gView.page = 0;
-            gView.selected = MtgCounter::Life;
-            gDirty = true;
-            gLastChange = esp_timer_get_time();
-            ESP_LOGI(kTag, "New game confirmed for %s", gView.deckId);
-        }
-        gView.screen = MtgScreen::Dashboard;
-        publish();
-        return;
-    }
-    if (gView.screen == MtgScreen::ChooseDeck) {
-        selectDeck(gView.deckIndex);
+    if(gView.screen==MtgScreen::ChooseDeck) {
+        if(mtg_ui::contains(gView.menuSaved?mtg_ui::kMenuStartSaved:mtg_ui::kMenuStart,x,y))
+            selectDeck(gView.deckIndex,true);
+        else if(gView.menuSaved && mtg_ui::contains(mtg_ui::kMenuCancel,x,y))
+            selectDeck(gView.deckIndex,false);
         return;
     }
     if (gView.screen == MtgScreen::EditCounters) {
@@ -859,7 +908,8 @@ void tap(int x, int y) {
     }
     if (mtg_ui::contains(mtg_ui::kBatteryPlaque,x,y)) return;
     if (y < 94) {
-        gView.screen = MtgScreen::ChooseDeck;
+        openMainMenu();
+        return;
     } else if (const int control = mtg_ui::damageControlAt(x,y); control!=0) {
         changeOpponentCount(control);
         return;
@@ -901,7 +951,10 @@ void task(void *) {
         ESP_LOGE(kTag, "NVS full; do not erase automatically (saved games)");
     }
     // Avoid modifying the user's stored deck library on boot.
-    loadDecksFromFlash();
+    if(!loadDecksFromFlash()) {
+        gView.screen=MtgScreen::ChooseDeck;
+        publish();
+    }
     initRotary();
     initTouch();
     bool down = false;
@@ -1049,9 +1102,8 @@ void task(void *) {
                 startY >= 94 && startY <= 153 &&
                 std::abs(x - startX) < 25 && std::abs(y - startY) < 25 &&
                 esp_timer_get_time() - touchStarted >= 1800000) {
-                gView.screen = MtgScreen::ConfirmReset;
                 holdTriggered = true;
-                publish();
+                openMainMenu();
             }
         }
         if (!currentlyDown && down && !holdTriggered) {

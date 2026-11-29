@@ -48,6 +48,18 @@ if(NOT MTG_STATUS_RESULT EQUAL 0)
     message(FATAL_ERROR "Invalid approved status arc asset")
 endif()
 
+# Separate approved native main-menu assets.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_LIST_DIR}/../assets/main_menu.bin.zlib"
+    "${CMAKE_CURRENT_LIST_DIR}/../tools/gen_main_menu.py")
+execute_process(
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../tools/gen_main_menu.py"
+            "${MTG_GENERATED_DIR}"
+    RESULT_VARIABLE MTG_MENU_RESULT)
+if(NOT MTG_MENU_RESULT EQUAL 0)
+    message(FATAL_ERROR "Invalid approved main-menu artwork")
+endif()
+
 idf_component_register(
     SRCS "mtg_receiver.cpp" "mtg_display.cpp" "mtg_game.cpp" "mtg_battery.cpp"
     EMBED_FILES
@@ -74,6 +86,7 @@ idf_component_register(
         "full_editor_thumb.rgba"
         "full_editor_font.bin"
         "status_plaques.rgba"
+        "main_menu.bin"
     PRIV_REQUIRES
         esp_driver_usb_serial_jtag
         esp_driver_spi
