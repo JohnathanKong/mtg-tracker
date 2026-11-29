@@ -10,3 +10,5 @@ state. Start New Game applies per-deck defaults; Cancel resumes the saved game.
 No dashboard or Edit Counters art assets were changed.
 
 The artwork aperture alpha is refined at generation time to remove the sample dragon fringe. Synced art is a single cover crop; deck slide advances through ten presented frames after loading the incoming image. Menu detents use the existing counter pulse decoder plus a 40ms menu-only settling interval.
+
+Menu performance: dedicated PSRAM caches hold both artwork strips and pre-rasterized title coverage. The stationary shell and aperture runs are prepared only when needed. Deck transitions use a 180ms elapsed-time clock after the first transfer, skip stale frames, and transfer only the moving band. New selections interrupt the old slide; battery-only updates do not redraw the menu. A low-memory device falls back to a static menu. The menu-only detent settling interval is unchanged.

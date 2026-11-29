@@ -31,6 +31,14 @@ class MainMenuTests(unittest.TestCase):
             self.assertEqual(a[100*360+180],0)
             self.assertEqual(a[40*360+180],255)
             self.assertEqual(a[275*360+180],255)
+    def test_cached_slide(self):
+        code=(ROOT/"main/mtg_display.cpp").read_text()
+        frame=code.split("void drawCachedMenuFrame(",1)[1].split("void drawMenuPosition(",1)[0]
+        self.assertIn("mtg_menu_slide::copySpan",frame)
+        self.assertNotIn("aaText(",frame)
+        self.assertNotIn("loadArtFor(",frame)
+        self.assertNotIn("kMenuSlideFrames",code)
+        self.assertIn("presentRows(gMenuTop,gMenuBottom)",code)
     def test_menu_isolation(self):
         g=(ROOT/"main/mtg_game.cpp").read_text()
         preview=g.split("void previewDeck(",1)[1].split("void openMainMenu(",1)[0]

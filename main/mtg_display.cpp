@@ -12,6 +12,7 @@
 #include "mtg_icon_assets.h"
 #include "mtg_editor_font.h"
 #include "mtg_scroll.h"
+#include "mtg_menu_slide.h"
 #include "panel_init_commands.h"
 #include "fonts/FreeSans9pt7b.h"
 #include "fonts/FreeSans18pt7b.h"
@@ -24,6 +25,7 @@
 #include <cstring>
 #include <cmath>
 #include <string>
+#include <vector>
 
 #include "driver/ledc.h"
 #include "driver/spi_master.h"
@@ -64,12 +66,21 @@ bool gHasArt = false;
 // All transparent assets are generated once at native display dimensions.
 extern "C" const uint8_t hudAsset[] asm("_binary_hud_chrome_rgba_start");
 extern "C" const uint8_t menuAsset[] asm("_binary_main_menu_bin_start");
-uint16_t *gMenuOldArt=nullptr;
-bool gMenuOldHasArt=false;
+// Menu-only caches. Never borrow or invalidate the gameplay backdrop.
+uint16_t *gMenuBase=nullptr;
+uint16_t *gMenuArt[2]{};
+uint8_t *gMenuNames[2]{};
 bool gMenuSliding=false;
-constexpr int kMenuSlideFrames=10;
-int gMenuSlideFrame=0;
-MtgGameView gMenuFrom{};
+bool gMenuCacheValid=false;
+bool gMenuShellSaved=false;
+int64_t gMenuStartedUs=0;
+int gMenuDirection=1;
+int gMenuFrames=0;
+int gMenuLastShift=0;
+constexpr int kMenuArtRows=205,kMenuNameTop=177,kMenuNameRows=25;
+struct MenuRun { uint16_t y,x,length; bool blend; };
+std::vector<MenuRun> gMenuRuns;
+int gMenuTop=59,gMenuBottom=202;
 extern "C" const uint8_t statusPlaqueAsset[] asm("_binary_status_plaques_rgba_start");
 extern "C" const uint8_t playerAsset[] asm("_binary_player_normal_rgba_start");
 extern "C" const uint8_t playerSelectedAsset[] asm("_binary_player_selected_rgba_start");
@@ -941,50 +952,129 @@ void drawDamageStrip(const MtgGameView &view) {
 
 // Independent 360px menu shells extracted from the approved pair.
 // RGB565 + alpha keeps flash usage lower than two full RGBA8888 layers.
-void drawMainMenu(const MtgGameView &view,int shift=0) {
+// Static fallback for a low-memory configuration. The normal menu uses
+// the dedicated fast path below; never block the dashboard on allocations.
+void drawMainMenu(const MtgGameView &view) {
     constexpr size_t pixels=360u*360u;
-    constexpr size_t stride=pixels*3u;
-    const uint8_t *shell=menuAsset+(view.menuSaved?stride:0);
+    const uint8_t *shell=menuAsset+(view.menuSaved?pixels*3u:0);
     const uint8_t *alpha=shell+pixels*2u;
     loadArtFor(view);
-    const int direction=view.menuDirection<0?-1:1;
-    const int oldShift=shift-direction*360;
     const uint16_t dark=color(5,20,15);
     for(int y=0;y<360;++y) for(int x=0;x<360;++x) {
         const size_t pos=size_t(y)*360u+x;
         const uint16_t rgb=uint16_t(shell[pos*2u])|uint16_t(shell[pos*2u+1])<<8;
-        const uint16_t swapped=uint16_t((rgb>>8)|(rgb<<8));
-        if(alpha[pos]==255) { gFrame[pos]=swapped; continue; }
-        const int sx=x-shift;
-        const bool incoming=sx>=0 && sx<360;
-        const int ox=x-oldShift;
+        if(alpha[pos]==255) { gFrame[pos]=uint16_t((rgb>>8)|(rgb<<8)); continue; }
         const int sy=std::clamp(y-21,0,204);
-        uint16_t art=dark;
-        if(incoming && gHasArt) art=gArt[sy*360+sx];
-        else if(!incoming && gMenuSliding && gMenuOldHasArt && gMenuOldArt &&
-                ox>=0 && ox<360) art=gMenuOldArt[sy*360+ox];
-        gFrame[pos]=art;
+        gFrame[pos]=gHasArt?gArt[sy*360+x]:dark;
         if(alpha[pos]) blendInk(x,y,((rgb>>11)&31)*255/31,
             ((rgb>>5)&63)*255/63,(rgb&31)*255/31,alpha[pos]);
     }
-    // The artwork and title slide together inside fixed gold borders.
-    // Buttons and header never move. Position belongs to the selected deck.
-    gCounterClip=true;gClipLeft=38;gClipRight=321;gClipTop=177;gClipBottom=201;
-    aaText({38+shift,177,284,24},view.deckCount?view.deckName:"NO DECKS",
-           FreeSerif24pt7b,20,kIvory);
-    if(gMenuSliding && shift) aaText({38+oldShift,177,284,24},
-        gMenuFrom.deckName,FreeSerif24pt7b,20,kIvory);
-    gCounterClip=false;
+    aaText({38,177,284,24},view.deckCount?view.deckName:"NO DECKS",FreeSerif24pt7b,20,kIvory);
     char position[24];
-    if(view.deckCount) std::snprintf(position,sizeof(position),"%d / %d",view.deckIndex+1,view.deckCount);
-    else std::snprintf(position,sizeof(position),"0 / 0");
+    std::snprintf(position,sizeof(position),"%d / %d",view.deckCount?view.deckIndex+1:0,view.deckCount);
     aaText({150,204,60,16},position,FreeSerif24pt7b,13,kIvory);
     if(!view.deckCount) {
-        // No actionable game button when the library is empty.
         fillRect(78,260,204,26,dark);
         aaText({80,260,200,26},"SYNC FROM DESKTOP",FreeSerif24pt7b,14,kIvory);
-    } else if(!gHasArt && (!gMenuSliding || shift==0))
-        aaText({72,100,216,30},"SYNC ART",FreeSerif24pt7b,18,kIvory);
+    } else if(!gHasArt) aaText({72,100,216,30},"SYNC ART",FreeSerif24pt7b,18,kIvory);
+}
+bool menuCacheAvailable() {
+    return gMenuBase && gMenuArt[0] && gMenuArt[1] &&
+        gMenuNames[0] && gMenuNames[1];
+}
+// Decode fixed shell pixels once, and cache contiguous aperture spans.
+// Opaque rim/header/button pixels never enter the animation compositor.
+void prepareMenuShell(bool saved) {
+    constexpr size_t pixels=360u*360u;
+    const uint8_t *shell=menuAsset+(saved?pixels*3u:0);
+    const uint8_t *alpha=shell+pixels*2u;
+    gMenuRuns.clear();
+    gMenuTop=kMenuNameTop;
+    gMenuBottom=kMenuNameTop+kMenuNameRows;
+    for(int y=0;y<360;++y) {
+        const size_t row=size_t(y)*360u;
+        for(int x=0;x<360;++x) {
+            const size_t n=row+x;
+            gMenuBase[n]=uint16_t(shell[n*2u])<<8|shell[n*2u+1];
+        }
+        for(int x=0;x<360;) {
+            if(alpha[row+x]==255) { ++x; continue; }
+            const int first=x;
+            const bool blend=alpha[row+x]!=0;
+            while(x<360 && alpha[row+x]!=255 &&
+                  (alpha[row+x]!=0)==blend) ++x;
+            gMenuRuns.push_back({uint16_t(y),uint16_t(first),uint16_t(x-first),blend});
+            gMenuTop=std::min(gMenuTop,y);
+            gMenuBottom=std::max(gMenuBottom,y+1);
+        }
+    }
+    gMenuShellSaved=saved;
+}
+void prepareMenuContent(const MtgGameView &view) {
+    loadArtFor(view);
+    if(gHasArt) std::memcpy(gMenuArt[0],gArt,360u*kMenuArtRows*2u);
+    else {
+        const auto dark=color(5,20,15);
+        std::fill_n(gMenuArt[0],360u*kMenuArtRows,dark);
+        if(view.deckCount) {
+            // Rasterize missing-art text once into the moving art layer.
+            fillRect(0,100,360,30,dark);
+            aaText({72,100,216,30},"SYNC ART",FreeSerif24pt7b,18,kIvory);
+            std::memcpy(gMenuArt[0]+79*360,gFrame+100*360,360u*30*2u);
+            // Scratch rasterization must not damage opaque gold trim
+            // on a same-shell transition to a deck with no uploaded art.
+            std::memcpy(gFrame+100*360,gMenuBase+100*360,360u*30*2u);
+        }
+    }
+    // Cache the name as coverage, not a rectangular background image.
+    // Render white over black once and recover the six-bit green coverage.
+    fillRect(0,kMenuNameTop,360,kMenuNameRows,0);
+    aaText({38,177,284,24},view.deckCount?view.deckName:"NO DECKS",
+           FreeSerif24pt7b,20,color(255,255,255));
+    for(int i=0;i<360*kMenuNameRows;++i) {
+        const uint16_t p=gFrame[kMenuNameTop*360+i];
+        const uint16_t rgb=uint16_t((p>>8)|(p<<8));
+        gMenuNames[0][i]=uint8_t((((rgb>>5)&63)*255+31)/63);
+    }
+}
+// Two memcpy operations at most for each transparent span. Partial-alpha
+// trim is blended only where needed. The artwork never moves the mask.
+void drawCachedMenuFrame(int shift) {
+    constexpr size_t pixels=360u*360u;
+    const uint8_t *shell=menuAsset+(gMenuShellSaved?pixels*3u:0);
+    const uint8_t *alpha=shell+pixels*2u;
+    // Clear only the title band: old glyphs must not leave trails.
+    std::memcpy(gFrame+kMenuNameTop*360,gMenuBase+kMenuNameTop*360,
+                360u*kMenuNameRows*2u);
+    for(const auto &r:gMenuRuns) {
+        const int y=r.y;
+        const int sy=std::clamp(y-21,0,kMenuArtRows-1);
+        const size_t row=size_t(y)*360u;
+        mtg_menu_slide::copySpan(gFrame+row,gMenuArt[0]+sy*360,
+            gMenuArt[1]+sy*360,r.x,r.length,shift);
+        if(r.blend) for(int x=r.x;x<r.x+r.length;++x) {
+            const size_t n=row+x;
+            const uint16_t rgb=uint16_t(shell[n*2u])|uint16_t(shell[n*2u+1])<<8;
+            blendInk(x,y,((rgb>>11)&31)*255/31,((rgb>>5)&63)*255/63,
+                (rgb&31)*255/31,alpha[n]);
+        }
+    }
+    // Draw only nonzero cached glyph coverage, clipped to the title plaque.
+    for(int y=0;y<kMenuNameRows;++y) for(int x=38;x<=321;++x) {
+        const auto src=mtg_menu_slide::sourceAt(x,shift);
+        const uint8_t coverage=gMenuNames[src.outgoing?1:0][y*360+src.x];
+        if(coverage) blendInk(x,kMenuNameTop+y,247,231,189,coverage);
+    }
+}
+void drawMenuPosition(const MtgGameView &view) {
+    std::memcpy(gFrame+204*360,gMenuBase+204*360,360u*16*2u);
+    char position[24];
+    std::snprintf(position,sizeof(position),"%d / %d",view.deckCount?view.deckIndex+1:0,view.deckCount);
+    aaText({150,204,60,16},position,FreeSerif24pt7b,13,kIvory);
+    if(!view.deckCount) {
+        fillRect(78,260,204,26,color(5,20,15));
+        aaText({80,260,200,26},"SYNC FROM DESKTOP",FreeSerif24pt7b,14,kIvory);
+    }
 }
 void drawDashboard(const MtgGameView &view) {
     if(view.screen==MtgScreen::ChooseDeck) {
@@ -1537,8 +1627,22 @@ bool initDisplayHardware() {
         kWidth * kHeight * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     gArt = static_cast<uint16_t *>(heap_caps_malloc(
         360 * 360 * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    gMenuOldArt=static_cast<uint16_t *>(heap_caps_malloc(
+    gMenuBase=static_cast<uint16_t *>(heap_caps_malloc(
         360u*360u*2u,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
+    for(int i=0;i<2;++i) {
+        gMenuArt[i]=static_cast<uint16_t *>(heap_caps_malloc(
+            360u*kMenuArtRows*2u,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
+        gMenuNames[i]=static_cast<uint8_t *>(heap_caps_malloc(
+            360u*kMenuNameRows,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
+    }
+    if(!menuCacheAvailable()) {
+        ESP_LOGW(kTag,"Menu animation cache unavailable; using static menu");
+        heap_caps_free(gMenuBase);gMenuBase=nullptr;
+        for(int i=0;i<2;++i) {
+            heap_caps_free(gMenuArt[i]);gMenuArt[i]=nullptr;
+            heap_caps_free(gMenuNames[i]);gMenuNames[i]=nullptr;
+        }
+    }
     if (!initAaFonts())
         ESP_LOGW(kTag, "Antialiased serif font atlas unavailable; using GFX fallback");
     if (!gTransferDone || !gDmaStrip || !gFrame) {
@@ -1620,29 +1724,81 @@ void displayTask(void *) {
         taskEXIT_CRITICAL(&gStatusLock);
 
         const bool changed = !hadFrame || snapshot.generation != drawnGeneration;
-        if (changed) {
-            DirtyRows dirty = calculateDamage(previous, snapshot, hadFrame);
-            const bool menu=snapshot.gameMode && snapshot.game.screen==MtgScreen::ChooseDeck;
+        // Independent menu path: battery-only updates do not redraw it.
+        // A new detent replaces an in-flight animation instead of queueing
+        // ten complete frame transfers for each intermediate deck.
+        const bool menu=snapshot.gameMode && snapshot.game.screen==MtgScreen::ChooseDeck;
+        if(menu) {
             const bool oldMenu=hadFrame && previous.gameMode &&
                 previous.game.screen==MtgScreen::ChooseDeck;
-            const bool deckChanged=oldMenu && menu && snapshot.game.deckCount>1 &&
-                std::strcmp(previous.game.deckId,snapshot.game.deckId)!=0 &&
-                previous.game.artworkRevision==snapshot.game.artworkRevision &&
-                snapshot.game.menuDirection!=0;
-            if(deckChanged && gMenuOldArt) {
-                // Preserve the outgoing synced art before loading the new deck.
-                loadArtFor(previous.game);
-                gMenuOldHasArt=gHasArt;
-                if(gHasArt) std::memcpy(gMenuOldArt,gArt,360u*360u*2u);
-                gMenuFrom=previous.game;
-                // Preload before beginning the animation. Flash reads and
-                // the first full LCD transfer cannot consume its duration.
-                loadArtFor(snapshot.game);
-                gMenuSlideFrame=0;
-                gMenuSliding=true;
-            } else if(!menu || !oldMenu ||
-                      previous.game.artworkRevision!=snapshot.game.artworkRevision)
-                gMenuSliding=false;
+            const bool identityChanged=!oldMenu ||
+                previous.game.artworkRevision!=snapshot.game.artworkRevision ||
+                std::strcmp(previous.game.deckId,snapshot.game.deckId)!=0 ||
+                std::strcmp(previous.game.deckName,snapshot.game.deckName)!=0 ||
+                previous.game.deckCount!=snapshot.game.deckCount ||
+                previous.game.deckIndex!=snapshot.game.deckIndex;
+            const bool shellChanged=!oldMenu || previous.game.menuSaved!=snapshot.game.menuSaved;
+            if(!menuCacheAvailable()) {
+                if(identityChanged || shellChanged || !hadFrame) {
+                    drawMainMenu(snapshot.game);
+                    if(!presentRows(0,360)) break;
+                }
+            } else if(identityChanged || shellChanged || !gMenuCacheValid) {
+                const int64_t prepStart=esp_timer_get_time();
+                const bool animate=gMenuCacheValid && oldMenu && identityChanged &&
+                    previous.game.artworkRevision==snapshot.game.artworkRevision &&
+                    std::strcmp(previous.game.deckId,snapshot.game.deckId)!=0 &&
+                    snapshot.game.menuDirection!=0 && snapshot.game.deckCount>1;
+                // Swap cached incoming/outgoing layers: no outgoing flash
+                // read, no copying the entire 360x360 artwork on every click.
+                if(animate) {
+                    std::swap(gMenuArt[0],gMenuArt[1]);
+                    std::swap(gMenuNames[0],gMenuNames[1]);
+                }
+                const bool full=!gMenuCacheValid || shellChanged ||
+                    previous.game.deckCount==0 || snapshot.game.deckCount==0;
+                if(!gMenuCacheValid || gMenuShellSaved!=snapshot.game.menuSaved)
+                    prepareMenuShell(snapshot.game.menuSaved);
+                prepareMenuContent(snapshot.game);
+                if(full) std::memcpy(gFrame,gMenuBase,360u*360u*2u);
+                drawMenuPosition(snapshot.game);
+                gMenuCacheValid=true;
+                gMenuDirection=snapshot.game.menuDirection<0?-1:1;
+                gMenuSliding=animate;
+                gMenuFrames=0;
+                gMenuLastShift=animate?gMenuDirection*360:0;
+                drawCachedMenuFrame(gMenuLastShift);
+                // The animation clock starts AFTER asset loading and the
+                // initial transfer, so an expensive setup cannot skip it.
+                if(!presentRows(full?0:gMenuTop,full?360:std::max(gMenuBottom,220))) break;
+                gMenuStartedUs=esp_timer_get_time();
+                ESP_LOGI(kTag,"Menu setup %ld ms",static_cast<long>((gMenuStartedUs-prepStart)/1000));
+            } else if(gMenuSliding) {
+                const int shift=mtg_menu_slide::offset(esp_timer_get_time()-gMenuStartedUs,gMenuDirection);
+                if(shift!=gMenuLastShift) {
+                    drawCachedMenuFrame(shift);
+                    if(!presentRows(gMenuTop,gMenuBottom)) break;
+                    gMenuLastShift=shift;
+                    ++gMenuFrames;
+                }
+                if(shift==0) {
+                    gMenuSliding=false;
+                    ESP_LOGI(kTag,"Menu slide: %d frames in %ld ms",gMenuFrames,
+                        static_cast<long>((esp_timer_get_time()-gMenuStartedUs)/1000));
+                }
+            }
+            gDamageMotion.active=false;
+            gBottomAnimation=BottomAnimation::None;
+            drawnGeneration=snapshot.generation;
+            previous=snapshot;
+            hadFrame=true;
+            ulTaskNotifyTake(pdTRUE,gMenuSliding?std::max<TickType_t>(1,pdMS_TO_TICKS(5)):portMAX_DELAY);
+            continue;
+        }
+        gMenuSliding=false;
+        gMenuCacheValid=false;
+        if (changed) {
+            DirtyRows dirty = calculateDamage(previous, snapshot, hadFrame);
             const bool sameDashboard=hadFrame && previous.gameMode && snapshot.gameMode &&
                 previous.game.screen==MtgScreen::Dashboard &&
                 snapshot.game.screen==MtgScreen::Dashboard &&
@@ -1727,10 +1883,6 @@ void displayTask(void *) {
                 snapshot.game.screen==MtgScreen::Dashboard &&
                 std::strcmp(previous.game.deckId,snapshot.game.deckId)==0) {
                 drawBottomFingerDrag(snapshot.game,snapshot.game.dragOffsetPx);
-            } else if (menu && gMenuSliding) {
-                const float t=float(gMenuSlideFrame)/kMenuSlideFrames;
-                const float eased=t*t*(3.0f-2.0f*t);
-                drawMainMenu(snapshot.game,int((1.0f-eased)*360)*(snapshot.game.menuDirection<0?-1:1));
             } else if (snapshot.gameMode) {
                 drawDashboard(snapshot.game);
             } else {
@@ -1765,16 +1917,6 @@ void displayTask(void *) {
             drawnGeneration = snapshot.generation;
             previous = snapshot;
             hadFrame = true;
-        } else if(gMenuSliding && snapshot.gameMode &&
-                  snapshot.game.screen==MtgScreen::ChooseDeck) {
-            // Advance by actual presented frames. Slow LCD transfers
-            // must never skip directly to the destination artwork.
-            ++gMenuSlideFrame;
-            const float t=float(gMenuSlideFrame)/kMenuSlideFrames;
-            const float eased=t*t*(3.0f-2.0f*t);
-            drawMainMenu(snapshot.game,int((1.0f-eased)*360)*(snapshot.game.menuDirection<0?-1:1));
-            if(!presentRows(54,226)) { ESP_LOGE(kTag,"Menu animation transfer failed"); break; }
-            if(gMenuSlideFrame>=kMenuSlideFrames) gMenuSliding=false;
         } else if (gBottomAnimation != BottomAnimation::None || gDamageMotion.active) {
             if (gDamageMotion.active) {
                 drawDamageStrip(snapshot.game);
@@ -1810,8 +1952,8 @@ void displayTask(void *) {
         }
         // Wake during either carousel's brief release animation.
         ulTaskNotifyTake(pdTRUE, gBottomAnimation==BottomAnimation::None &&
-                         !gDamageMotion.active && !gMenuSliding ? portMAX_DELAY :
-                         pdMS_TO_TICKS((gDamageMotion.active || gMenuSliding) ? 16 : 27));
+                         !gDamageMotion.active ? portMAX_DELAY :
+                         pdMS_TO_TICKS(gDamageMotion.active ? 16 : 27));
     }
     gDisplayTask = nullptr;
     vTaskDelete(nullptr);

@@ -28,6 +28,8 @@ jobs:
         run: g++ -std=c++17 -Wall -Wextra -Werror -I main tests/test_rotary.cpp -o /tmp/test_rotary && /tmp/test_rotary
       - name: Verify diagnostic battery history and divider conversion
         run: g++ -std=c++17 -Wall -Wextra -Werror -I main tests/test_battery.cpp -o /tmp/test_battery && /tmp/test_battery
+      - name: Verify bounded menu slide and clipped pixel copies
+        run: g++ -std=c++17 -Wall -Wextra -Werror -I main tests/test_menu_slide.cpp -o /tmp/test_menu_slide && /tmp/test_menu_slide
       - name: Verify tracker reset and configured ordering
         run: g++ -std=c++17 -Wall -Wextra -Werror -I main tests/test_tracker_order.cpp -o /tmp/test_tracker_order && /tmp/test_tracker_order
       - name: Verify signed counter change accumulation and expiration
