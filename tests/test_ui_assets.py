@@ -81,8 +81,25 @@ class EmbeddedUiTests(unittest.TestCase):
                 raw = (Path(temp) / (name + ".rgba")).read_bytes()
                 self.assertEqual(len(raw), width * height * 4, name)
                 assets[name] = raw
-            # No user art or baked sample numbers in the fixed chrome.
+            # The cleanup changes only the two optional pill envelopes,
+            # never the original rim, decorations, pencil or live sprites.
+            import importlib.util
+            import zipfile
+            spec = importlib.util.spec_from_file_location("gen_ui_assets", script)
+            generator = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(generator)
+            with zipfile.ZipFile(generator.PACK) as pack:
+                original = pack.read("hud_chrome.rgba")
+                for name, raw in assets.items():
+                    if name != "hud_chrome":
+                        self.assertEqual(raw, pack.read(name+".rgba"), name)
             base = assets["hud_chrome"]
+            for y in range(360):
+                for x in range(360):
+                    if not generator.optional_pill_mask(x,y):
+                        i = (y*360+x)*4
+                        self.assertEqual(base[i:i+4],original[i:i+4],(x,y))
+            # No user art or baked sample numbers in the fixed chrome.
             self.assertEqual(base[(25*360+180)*4+3], 0)
             self.assertGreater(base[(275*360+180)*4+3], 190)
             self.assertGreater(base[(8*360+180)*4+3], 40)
@@ -95,6 +112,26 @@ class EmbeddedUiTests(unittest.TestCase):
                                 assets["checkbox_unchecked"])
             self.assertTrue((Path(temp)/"hud_chrome_preview.png").read_bytes()
                             .startswith(b"\x89PNG\r\n\x1a\n"))
+
+    def test_optional_pill_ghost_removal(self):
+        import importlib.util
+        script = MAIN.parent / "tools" / "gen_ui_assets.py"
+        spec = importlib.util.spec_from_file_location("gen_ui_assets", script)
+        generator = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(generator)
+        # Synthetic golden ghosts over a constant green background.
+        background = bytes((7,30,24,255))
+        raw = bytearray(background * (360*360))
+        for y in range(262,299):
+            for x in range(57,248):
+                if generator.optional_pill_mask(x,y):
+                    i = (y*360+x)*4
+                    raw[i:i+4] = bytes((220,175,60,255))
+        clean = generator.clean_optional_pill_background(bytes(raw))
+        self.assertEqual(clean,background*(360*360))
+        self.assertFalse(generator.optional_pill_mask(250,280))
+        self.assertFalse(generator.optional_pill_mask(180,255))
+        self.assertFalse(generator.optional_pill_mask(180,310))
 
     def test_esp_idf_embedded_asset_symbols(self):
         # ESP-IDF strips generated/ from each object basename when producing
