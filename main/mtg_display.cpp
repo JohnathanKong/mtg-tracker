@@ -822,7 +822,8 @@ void drawDamagePage(const int *indices,const int *values,int selected,int shift)
         if (x+r.w<=mtg_ui::kDamageLeft || x>mtg_ui::kDamageRight) continue;
         const bool active=selected==opponent-1;
         assetBlit(active?playerSelectedAsset:playerAsset,x,r.y,r.w,r.h);
-        char player[12],number[24];
+        // P + signed 32-bit decimal (11 chars) + NUL fits in 16 bytes.
+        char player[16],number[24];
         std::snprintf(player,sizeof(player),"P%d",opponent);
         atlasText({x+17,r.y+5,53,10},player,0,kGold);
         std::snprintf(number,sizeof(number),"%d",values[slot]);
