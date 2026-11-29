@@ -4,7 +4,7 @@
 // Transient net change, never persisted with a saved game. Times are
 // monotonic microseconds; each actual value change restarts the window.
 namespace mtg_delta {
-constexpr int64_t kTimeoutUs=3000000;
+constexpr int64_t kTimeoutUs=1500000;
 struct Key {
     int kind=-1;
     int index=-1; // Individual opponent or optional tracker, not page/slot.
