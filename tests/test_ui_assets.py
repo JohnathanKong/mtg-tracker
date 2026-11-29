@@ -131,6 +131,18 @@ class EmbeddedUiTests(unittest.TestCase):
                 offset += 6
                 codes.append(code)
                 self.assertGreater(advance, 0)
+                if code == ord("4"):
+                    # Thin display-serif diagonals vanished on the OLED.
+                    # Ensure the upper-left diagonal has useful opacity
+                    # without enlarging the existing character cell.
+                    self.assertEqual((width, height, advance),
+                                     [(7, 9, 7), (11, 14, 11),
+                                      (26, 34, 26)][face])
+                    packed = glyphs[offset:offset + (width * height + 1) // 2]
+                    coverage = [v for byte in packed for v in (byte >> 4, byte & 15)]
+                    for y in range(height // 4, height // 2):
+                        self.assertGreaterEqual(
+                            max(coverage[y * width:y * width + width // 2]), 9)
                 offset += (width * height + 1) // 2
                 self.assertLessEqual(offset, len(glyphs))
             self.assertIn(ord("0"), codes)

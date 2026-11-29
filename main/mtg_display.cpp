@@ -169,8 +169,8 @@ bool decodeLz4(const uint8_t *src, const uint8_t *end,
     return out == outEnd;
 }
 
-// Noto Serif Display glyphs were rasterized with FreeType at 4x resolution,
-// Lanczos-downsampled and stored as 4-bit alpha. Unlike the old GFX fonts,
+// Noto Serif Display labels and lower-contrast Noto Serif ExtraBold numerals
+// are supersampled offline and stored as 4-bit alpha. Unlike the old GFX fonts,
 // these stay smooth at 360px and need no on-device TrueType renderer.
 struct AaGlyph {
     unsigned char character = 0, width = 0, height = 0;
@@ -904,7 +904,7 @@ void drawDashboard(const MtgGameView &view) {
 
     // LIFE / CASTS / TAX / COMMANDER DAMAGE are the fixed lettering
     // from the approved master, not newly placed labels across gold trim.
-    // The changing values use one Noto Serif Display Bold raster atlas.
+    // Changing values use Noto Serif ExtraBold with the original fixed metrics.
     char number[24];
     std::snprintf(number,sizeof(number),"%d",view.life);
     atlasText({mtg_ui::kLife.x,mtg_ui::kLife.y,mtg_ui::kLife.w,mtg_ui::kLife.h},
