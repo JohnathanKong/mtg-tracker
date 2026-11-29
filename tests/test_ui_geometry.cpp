@@ -2,6 +2,8 @@
 #include <cassert>
 int main() {
     using namespace mtg_ui;
+    assert(safelyInside(kDelta));
+    assert(kDelta.y+kDelta.h<=55);
     assert(safelyInside(kOptionalLeft));
     assert(safelyInside(kOptionalRight));
     assert(safelyInside(kEditButton));

@@ -11,6 +11,7 @@
 #include "mtg_scroll.h"
 #include "mtg_display.h"
 #include "mtg_rotary.h"
+#include "mtg_delta.h"
 
 #include <algorithm>
 #include <cmath>
@@ -119,6 +120,7 @@ struct SavedOpponentDamage {
     int32_t values[kMaxOpponents]{};
 };
 MtgGameView gView;
+mtg_delta::Burst gDelta;
 portMUX_TYPE gViewLock = portMUX_INITIALIZER_UNLOCKED;
 QueueHandle_t gRotaryEvents = nullptr;
 // Read GPIO7/8 at 2 ms cadence. Dispatch only AFTER a stable pulse release,
@@ -440,7 +442,23 @@ void loadState(const std::string &id) {
     gView.page = 0;
     gView.editScrollPx = 0;
 }
+mtg_delta::Key selectedDeltaKey() {
+    const auto selected=gView.selected;
+    const int index=selected==MtgCounter::CommanderDamage ? gOpponentSelected :
+                    selected==MtgCounter::Dynamic ? gActiveTracker : -1;
+    return {static_cast<int>(selected),index};
+}
+
 void publish() {
+    // Every selection change passes here, including individual players and
+    // optional counters. Leave a re-tap of the SAME counter alone.
+    if (gView.screen!=MtgScreen::Dashboard || gDecks.empty()) gDelta.clear();
+    else {
+        gDelta.select(selectedDeltaKey());
+        gDelta.expire(esp_timer_get_time());
+    }
+    gView.deltaVisible=gDelta.active();
+    gView.deltaValue=gDelta.net;
     refreshCounterView();
     MtgGameView snapshot = gView;
     taskENTER_CRITICAL(&gViewLock);
@@ -451,6 +469,7 @@ void publish() {
 
 void selectDeck(int index) {
     if (index < 0 || index >= int(gDecks.size())) return;
+    gDelta.clear(); // Even if the new deck selects the same counter kind.
     if (gDirty) writeState();
     gActiveDeckIndex = index;
     gView.deckIndex = index;
@@ -641,6 +660,8 @@ void changeCounter(int direction) {
                                    gView.selected == MtgCounter::Life ? -999 : 0,
                                    maxValue);
     if (*number == updated) return;
+    const int64_t now=esp_timer_get_time();
+    gDelta.record(selectedDeltaKey(),updated-*number,now);
     *number = updated;
     if (gView.selected == MtgCounter::Dynamic)
         setLegacyValue(gTrackers[size_t(gActiveTracker)].id, updated);
@@ -1086,6 +1107,8 @@ void task(void *) {
             if (std::abs(editMomentumVelocity) < 30.0f)
                 editMomentumVelocity = 0.0f;
         }
+        // Expire without requiring another knob turn or touchscreen event.
+        if (gDelta.expire(esp_timer_get_time())) publish();
         if (gDirty && esp_timer_get_time() - gLastChange >= 1500000)
             writeState();
         vTaskDelay(pdMS_TO_TICKS(10));

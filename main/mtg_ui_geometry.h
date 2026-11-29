@@ -9,6 +9,8 @@ constexpr Rect kOptionalRight{153,264,88,32};
 constexpr Rect kEditButton{250,264,47,32};
 constexpr Rect kPlayers[3]={{48,204,87,44},{136,204,87,44},{224,204,87,44}};
 constexpr Rect kLife{135,111,90,43};
+// Temporary badge in the artwork only, clear of the fixed HUD and SYNC ART.
+constexpr Rect kDelta{135,24,90,30};
 constexpr Rect kCasts{99,153,33,21};
 constexpr Rect kTax{285,153,45,21};
 // The damage carousel uses the existing master-art plaque geometry.
@@ -58,6 +60,8 @@ constexpr bool safelyInside(const Rect &r,int radius=kInnerSafeRadius) {
            cornerRadiusSquared(r.x,r.y+r.h)<=R &&
            cornerRadiusSquared(r.x+r.w,r.y+r.h)<=R;
 }
+static_assert(safelyInside(kDelta),"Change badge clips the round screen");
+static_assert(kDelta.y+kDelta.h<=55,"Change badge overlaps SYNC ART");
 static_assert(safelyInside(kOptionalLeft),"Left optional counter clips the round screen");
 static_assert(safelyInside(kOptionalRight),"Right optional counter clips the round screen");
 static_assert(safelyInside(kEditButton),"Pencil Edit button clips the round screen");

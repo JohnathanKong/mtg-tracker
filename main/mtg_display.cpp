@@ -1027,6 +1027,42 @@ void drawDashboard(const MtgGameView &view) {
     // Optional counter selection is handled by EDIT, not a plus icon.
 }
 
+// Only the transient overlay uses these colors and geometry. The existing
+// approved art, fonts, counter locations and animation bands are unchanged.
+void drawChangeBadge(const MtgGameView &view) {
+    if (!view.deltaVisible) return;
+    constexpr auto r=mtg_ui::kDelta;
+    const uint8_t red=view.deltaValue<0 ? 255 : view.deltaValue>0 ? 112 : 247;
+    const uint8_t green=view.deltaValue<0 ? 103 : view.deltaValue>0 ? 240 : 231;
+    const uint8_t blue=view.deltaValue<0 ? 103 : view.deltaValue>0 ? 145 : 189;
+    // Smooth one-pixel rounded outline and an opaque dark surface for
+    // legibility against even the brightest uploaded commander artwork.
+    constexpr float radius=10.0f;
+    for (int y=0;y<r.h;++y) for (int x=0;x<r.w;++x) {
+        const float qx=std::fabs(x+0.5f-r.w*0.5f)-(r.w*0.5f-radius);
+        const float qy=std::fabs(y+0.5f-r.h*0.5f)-(r.h*0.5f-radius);
+        const float dx=std::max(0.0f,qx),dy=std::max(0.0f,qy);
+        const float d=std::sqrt(dx*dx+dy*dy)+std::min(std::max(qx,qy),0.0f)-radius;
+        const float coverage=std::clamp(0.5f-d,0.0f,1.0f);
+        if (coverage<=0) continue;
+        blendInk(r.x+x,r.y+y,6,19,17,int(coverage*255));
+        const float edge=std::clamp(1.5f-std::fabs(d+0.5f),0.0f,1.0f);
+        if(edge>0) blendInk(r.x+x,r.y+y,red,green,blue,int(edge*coverage*230));
+    }
+    char value[16];
+    if (view.deltaValue>0) std::snprintf(value,sizeof(value),"+%d",view.deltaValue);
+    else std::snprintf(value,sizeof(value),"%d",view.deltaValue);
+    // Prefer the existing antialiased atlas; ensure the minus sign exists
+    // before using it. The fallback supports both signs and fits long values.
+    const auto ink=color(red,green,blue);
+    const TextRect text{r.x+7,r.y+3,r.w-14,r.h-6};
+    if (gAaReady && glyphForAa(gAaFaces[1],'+') && glyphForAa(gAaFaces[1],'-') &&
+        glyphForAa(gAaFaces[0],'+') && glyphForAa(gAaFaces[0],'-'))
+        atlasText(text,value,1,ink);
+    else
+        aaText(text,value,FreeSerif24pt7b,20,ink);
+}
+
 // Real page transition: both outgoing and incoming counter pairs move
 // completely across a clipped viewport, rather than nudging the new pair
 // ten pixels. The rest of the HUD, particularly Edit, never moves.
@@ -1266,6 +1302,9 @@ DirtyRows calculateDamage(const PendingStatus &before,
     if (b.screen != MtgScreen::Dashboard)
         return DirtyRows::full();
 
+    if (a.deltaVisible!=b.deltaVisible ||
+        (b.deltaVisible && a.deltaValue!=b.deltaValue))
+        dirty.add(mtg_ui::kDelta.y,mtg_ui::kDelta.y+mtg_ui::kDelta.h);
     if (a.life != b.life ||
         (a.selected == MtgCounter::Life) != (b.selected == MtgCounter::Life))
         dirty.add(110, 154);
@@ -1496,6 +1535,19 @@ void displayTask(void *) {
             else if (gBottomAnimation == BottomAnimation::SnapBack)
                 drawBottomFingerDrag(gSlideFromGame,gSnapFromOffset);
             if (damageMoving && !damageOnly) drawDamageStrip(snapshot.game);
+            if (snapshot.gameMode && snapshot.game.screen==MtgScreen::Dashboard &&
+                snapshot.game.deckCount>0) {
+                // Restore the original art beneath the badge on every change
+                // or expiry, including fast partial redraws while swiping.
+                if (sameDashboard && gBackdrop && gBackdropValid &&
+                    (previous.game.deltaVisible || snapshot.game.deltaVisible)) {
+                    constexpr auto r=mtg_ui::kDelta;
+                    for (int y=r.y;y<r.y+r.h;++y)
+                        std::memcpy(gFrame+size_t(y)*360u+r.x,
+                                    gBackdrop+size_t(y)*360u+r.x,size_t(r.w)*2u);
+                }
+                drawChangeBadge(snapshot.game);
+            }
             if (!presentDirty(dirty)) {
                 ESP_LOGE(kTag, "LCD transfer failed; USB sync remains active");
                 break;

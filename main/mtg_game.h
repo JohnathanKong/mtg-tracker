@@ -26,6 +26,9 @@ struct MtgGameView {
     MtgScreen screen = MtgScreen::Dashboard;
     MtgCounter selected = MtgCounter::Life;
     int life = 40, poison = 0, rad = 0, damage = 0, casts = 0, deaths = 0;
+    // Temporary signed net change for the selected counter, not saved to NVS.
+    bool deltaVisible = false;
+    int deltaValue = 0;
     int deckIndex = 0, deckCount = 0;
     char deckName[64]{};
     char commander[64]{};
