@@ -202,8 +202,8 @@ void refreshEffectView() {
     for(auto &badge:gView.activeBadges) badge=MtgEffectBadge{};
     if(gActiveDeckIndex<0 || gActiveDeckIndex>=int(gDecks.size())) return;
     const auto &emblems=gDecks[size_t(gActiveDeckIndex)].emblems;
-    gView.effectPageCount=mtg_emblems::pages(int(emblems.size()));
-    gView.effectPage=std::clamp(gView.effectPage,0,gView.effectPageCount-1);
+    gView.effectTotalRows=mtg_emblems::kBuiltins+int(emblems.size());
+    gView.effectScrollPx=mtg_emblems::clampScroll(gView.effectScrollPx,gView.effectTotalRows);
     auto badge=[&](uint32_t icon,int builtin) {
         if(gView.activeBadgeCount<3)
             gView.activeBadges[gView.activeBadgeCount]={icon,builtin};
@@ -217,15 +217,18 @@ void refreshEffectView() {
     for(int i:{1,2,0}) if(gView.activeEffects&(1u<<i)) badge(0,i);
     if(gView.screen!=MtgScreen::StatusPanel) return;
     static const char *labels[]={"Monarch","City's Blessing","Unlimited Hand Size"};
-    for(int slot=0;slot<3;++slot) {
-        const int i=gView.effectPage*3+slot;
-        if(i>=3+int(emblems.size())) break;
+    const int first=gView.effectScrollPx/mtg_emblems::kRowStride;
+    for(int slot=0;slot<mtg_emblems::kVisibleRows;++slot) {
+        const int i=first+slot;
+        if(i>=gView.effectTotalRows) break;
         auto &row=gView.effectRows[gView.effectRowCount++];
-        if(i<3) {
-            row.builtin=i;row.active=(gView.activeEffects&(1u<<i))!=0;
-            std::snprintf(row.label,sizeof(row.label),"%s",labels[i]);
+        const auto entry=mtg_emblems::entryAt(i,int(emblems.size()));
+        if(entry.builtin>=0) {
+            row.builtin=entry.builtin;
+            row.active=(gView.activeEffects&(1u<<entry.builtin))!=0;
+            std::snprintf(row.label,sizeof(row.label),"%s",labels[entry.builtin]);
         } else {
-            const auto &e=emblems[size_t(i-3)];
+            const auto &e=emblems[size_t(entry.custom)];
             row.customIcon=e.icon;row.active=gActiveEmblems.contains(crcId(e.id));
             std::snprintf(row.label,sizeof(row.label),"%s",e.label.c_str());
         }
@@ -751,6 +754,9 @@ bool loadDecksFromFlash() {
             const int maximum=key=="commander_damage"?999:9999;
             d.startingValues.emplace_back(key,std::clamp(value->valueint,minimum,maximum));
         }
+        ESP_LOGI(kTag,"Deck '%s': %u custom counters, %u custom effects loaded",
+            d.name.c_str(),static_cast<unsigned>(d.custom.size()),
+            static_cast<unsigned>(d.emblems.size()));
         gDecks.push_back(std::move(d));
     }
     cJSON_Delete(root);
@@ -948,27 +954,23 @@ void tap(int x, int y) {
             publish();
             return;
         }
-        if(gView.effectPageCount>1) {
-            const int step=mtg_ui::contains(mtg_ui::kEffectPrevious,x,y)?-1:
-                mtg_ui::contains(mtg_ui::kEffectNext,x,y)?1:0;
-            if(step) {
-                gView.effectPage=std::clamp(gView.effectPage+step,0,gView.effectPageCount-1);
-                publish();return;
-            }
-        }
-        for (int slot=0;slot<gView.effectRowCount;++slot) if(mtg_ui::contains(mtg_ui::kEffectRows[slot],x,y)) {
-            const int i=gView.effectPage*3+slot;
-            if(i<3) gView.activeEffects^=uint8_t(1u<<i);
-            else if(gActiveDeckIndex>=0 && gActiveDeckIndex<int(gDecks.size())) {
-                const auto &emblems=gDecks[size_t(gActiveDeckIndex)].emblems;
-                if(i-3>=int(emblems.size())) return;
-                // loadState already purges removed IDs; IDs survive renames.
-                gActiveEmblems.toggle(crcId(emblems[size_t(i-3)].id));
-            }
+        if(mtg_ui::contains(mtg_ui::kEffectList,x,y) &&
+           gActiveDeckIndex>=0 && gActiveDeckIndex<int(gDecks.size())) {
+            const auto &emblems=gDecks[size_t(gActiveDeckIndex)].emblems;
+            // The thin scrollbar is informational; tapping its gutter
+            // must not accidentally toggle the adjacent effect.
+            if(mtg_emblems::maxScroll(gView.effectTotalRows)>0 &&
+               x>=mtg_ui::kEffectList.x+mtg_ui::kEffectList.w-10) return;
+            const int index=mtg_emblems::tappedIndex(y-mtg_ui::kEffectList.y,
+                gView.effectScrollPx,gView.effectTotalRows);
+            const auto entry=mtg_emblems::entryAt(index,int(emblems.size()));
+            if(entry.builtin>=0) gView.activeEffects^=uint8_t(1u<<entry.builtin);
+            else if(entry.custom>=0)
+                gActiveEmblems.toggle(crcId(emblems[size_t(entry.custom)].id));
+            else return;
             gDirty=true;
             gLastChange=esp_timer_get_time();
             publish();
-            break;
         }
         return;
     }
@@ -1049,7 +1051,7 @@ void tap(int x, int y) {
 
     if (mtg_ui::contains(mtg_ui::kEffectsPlaque,x,y)) {
         gView.screen=MtgScreen::StatusPanel;
-        gView.effectPage=0;
+        gView.effectScrollPx=0;
         publish();
         return;
     }
@@ -1116,6 +1118,9 @@ void task(void *) {
     int64_t lastDamageDragUs = 0;
     int64_t lastDragDrawUs = 0;
     bool draggingEdit = false;
+    bool draggingEffects=false;
+    int effectsStartScroll=0;
+    int64_t effectsLastDrawUs=0;
     int editStartScroll = 0;
     int editPrevY = 0;
     int64_t editPrevUs = 0;
@@ -1150,6 +1155,9 @@ void task(void *) {
             draggingDamagePages = false;
             lastDamageDragUs = 0;
             draggingEdit = false;
+            draggingEffects=false;
+            effectsStartScroll=gView.effectScrollPx;
+            effectsLastDrawUs=0;
             editMomentumVelocity = 0.0f;
             editMomentumPosition = float(gView.editScrollPx);
             editStartScroll = gView.editScrollPx;
@@ -1161,6 +1169,25 @@ void task(void *) {
             touchX = x; touchY = y;
             touchMaxX=std::max(touchMaxX,std::abs(x-startX));
             touchMaxY=std::max(touchMaxY,std::abs(y-startY));
+            // Active Effects follows the finger vertically. A completed
+            // drag is consumed here, never interpreted as a toggle tap.
+            if(touchStartScreen==MtgScreen::StatusPanel &&
+               gView.screen==MtgScreen::StatusPanel &&
+               mtg_ui::contains(mtg_ui::kEffectList,startX,startY)) {
+                const int dx=x-startX,dy=y-startY;
+                if(!draggingEffects && std::abs(dy)>=7 && std::abs(dy)>std::abs(dx))
+                    draggingEffects=true;
+                if(draggingEffects) {
+                    const int offset=mtg_emblems::clampScroll(effectsStartScroll-dy,
+                        gView.effectTotalRows);
+                    const int64_t now=esp_timer_get_time();
+                    if(offset!=gView.effectScrollPx && now-effectsLastDrawUs>=18000) {
+                        gView.effectScrollPx=offset;
+                        effectsLastDrawUs=now;
+                        publish();
+                    }
+                }
+            }
             // Edit Counters behaves like a web scroll container. The list
             // follows the finger pixel-for-pixel, rather than selecting a
             // different four-row page when the touch ends.
@@ -1282,9 +1309,10 @@ void task(void *) {
                       gView.screen==MtgScreen::StatusPanel) {
                 if(touchStartScreen==MtgScreen::StatusPanel &&
                    gView.screen==MtgScreen::StatusPanel) {
-                    const int step=mtg_ui::menuSwipeDirection(dx,dy);
-                    if(step && gView.effectPageCount>1) {
-                        gView.effectPage=std::clamp(gView.effectPage+step,0,gView.effectPageCount-1);
+                    if(draggingEffects) {
+                        gView.effectScrollPx=mtg_emblems::clampScroll(effectsStartScroll-dy,
+                            gView.effectTotalRows);
+                        draggingEffects=false;
                         publish();
                     } else if(mtg_ui::menuTapGesture(dx,dy,touchMaxX,touchMaxY))
                         tap(startX,startY);

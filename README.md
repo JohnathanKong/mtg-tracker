@@ -236,10 +236,10 @@ and library handshakes remain unchanged; old custom counters without
 an icon retain their built-in generic symbol. A bounded PSRAM cache
 supports the existing counter and editor sprite renderers.
 
-Tap the left status plaque to open Active Effects. The first page has the
-three original built-in effects; custom emblems occupy further pages
-(three per page, arrows or horizontal swipe). Tap rows to toggle, Done to
-return. The narrow plaque shows up to three active symbols; with more
+Tap the left status plaque to open Active Effects. Custom emblems appear
+first in the same scrollable list as the three original built-in effects.
+Swipe vertically to reach the remaining rows, tap any row to toggle it,
+and tap Done to return. No hidden secondary pages. The narrow plaque shows up to three active symbols; with more
 than three, it shows two symbols and +N for the remaining active effects.
 Custom emblems take priority in this compact display. All active states
 are available in the panel. State is stored by stable emblem ID hash in a

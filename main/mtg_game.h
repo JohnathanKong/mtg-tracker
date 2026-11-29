@@ -3,6 +3,7 @@
 #include "mtg_icon_ids.h"
 #include "mtg_scroll.h"
 #include "mtg_protocol.h"
+#include "mtg_emblems.h"
 
 // Life and commander damage are permanent. Casts and Deaths are optional
 // bottom trackers, paginated two at a time.
@@ -46,9 +47,9 @@ struct MtgGameView {
     bool deltaVisible = false;
     int deltaValue = 0;
     uint8_t activeEffects = 0; // Monarch, City's Blessing, unlimited hand size.
-    int effectPage=0,effectPageCount=1,effectRowCount=0;
+    int effectScrollPx=0,effectTotalRows=3,effectRowCount=0;
     int customActiveCount=0,activeBadgeCount=0;
-    MtgEffectRow effectRows[3]{};
+    MtgEffectRow effectRows[mtg_emblems::kVisibleRows]{};
     MtgEffectBadge activeBadges[3]{};
     int batteryPercent = -1;   // Estimated percent, -1 unknown, -2 USB supply.
     int deckIndex = 0, deckCount = 0;

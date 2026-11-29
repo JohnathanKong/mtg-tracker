@@ -460,14 +460,20 @@ const uint8_t *glyphFor(char character) {
     return kFont[sizeof(kFont) / sizeof(kFont[0]) - 1].rows;
 }
 
+// Only the effects list uses this solid-primitive clip. The existing
+// dashboard and carousel paths retain their original drawing semantics.
+bool gEffectListClip=false;
 inline void pixel(int x, int y, uint16_t ink) {
+    if(gEffectListClip && !mtg_ui::contains(mtg_ui::kEffectList,x,y)) return;
     if (x >= 0 && x < kWidth && y >= 0 && y < kHeight)
         gFrame[y * kWidth + x] = ink;
 }
 void fillRect(int x, int y, int width, int height, uint16_t ink) {
-    const int left = std::max(0, x), top = std::max(0, y);
-    const int right = std::min(kWidth, x + width);
-    const int bottom = std::min(kHeight, y + height);
+    constexpr auto list=mtg_ui::kEffectList;
+    const int left = std::max(gEffectListClip?list.x:0, x);
+    const int top = std::max(gEffectListClip?list.y:0, y);
+    const int right = std::min(gEffectListClip?list.x+list.w:kWidth, x + width);
+    const int bottom = std::min(gEffectListClip?list.y+list.h:kHeight, y + height);
     if (right <= left || bottom <= top) return;
     for (int row = top; row < bottom; ++row)
         std::fill(gFrame + row * kWidth + left,
@@ -1504,16 +1510,19 @@ void drawStatusPlaques(const MtgGameView &view) {
     }
     drawBatteryPlaque(view.batteryPercent);
 }
-void drawQuickEffects(const MtgGameView &view) {
-    // Functional provisional panel only; its own art will be approved
-    // independently, rather than modifying either approved existing screen.
-    chromePanel(42,77,276,211,18,kGold,color(5,30,23));
-    char heading[40]="ACTIVE EFFECTS";
-    if(view.effectPageCount>1)
-        std::snprintf(heading,sizeof(heading),"ACTIVE EFFECTS  %d/%d",view.effectPage+1,view.effectPageCount);
-    aaText({65,83,230,23},heading,FreeSerif24pt7b,17,kIvory);
-    for(int i=0;i<view.effectRowCount && i<3;++i) {
-        const auto r=mtg_ui::kEffectRows[i];
+void drawEffectList(const MtgGameView &view) {
+    constexpr auto list=mtg_ui::kEffectList;
+    static_assert(list.h==mtg_emblems::kViewportHeight);
+    const int maxScroll=mtg_emblems::maxScroll(view.effectTotalRows);
+    fillRect(list.x,list.y,list.w,list.h,color(5,30,23));
+    gEffectListClip=true;
+    gCounterClip=true;
+    gClipLeft=list.x;gClipRight=list.x+list.w-1;
+    gClipTop=list.y;gClipBottom=list.y+list.h-1;
+    for(int i=0;i<view.effectRowCount && i<mtg_emblems::kVisibleRows;++i) {
+        const mtg_ui::Rect r{list.x,list.y+mtg_emblems::rowOffset(view.effectScrollPx,i),
+            list.w-(maxScroll?10:0),mtg_emblems::kRowHeight};
+        if(r.y+r.h<=list.y || r.y>=list.y+list.h) continue;
         const auto &row=view.effectRows[i];
         const bool active=row.active;
         chromePanel(r.x,r.y,r.w,r.h,12,active?kGold:kGoldDim,
@@ -1524,18 +1533,23 @@ void drawQuickEffects(const MtgGameView &view) {
         aaText({r.x+43,r.y+3,r.w-80,r.h-6},row.label,FreeSerif24pt7b,15,kIvory);
         assetBlit(active?checkboxChecked:checkboxUnchecked,r.x+r.w-29,r.y+8,20,20);
     }
+    gCounterClip=false;
+    gEffectListClip=false;
+    if(maxScroll) {
+        const int thumb=std::max(14,list.h*list.h/(list.h+maxScroll));
+        const int y=list.y+(list.h-thumb)*view.effectScrollPx/maxScroll;
+        fillRound(list.x+list.w-6,list.y,5,list.h,2,kGoldDim);
+        fillRound(list.x+list.w-6,y,5,thumb,2,kGold);
+    }
+}
+void drawQuickEffects(const MtgGameView &view) {
+    // Existing popup artwork and button stay in place.
+    chromePanel(42,77,276,211,18,kGold,color(5,30,23));
+    aaText({65,83,230,23},"ACTIVE EFFECTS",FreeSerif24pt7b,17,kIvory);
+    drawEffectList(view);
     const auto done=mtg_ui::kEffectDone;
     chromePanel(done.x,done.y,done.w,done.h,10,kGold,color(14,66,40));
     aaText({done.x+5,done.y+3,done.w-10,done.h-6},"DONE",FreeSerif24pt7b,17,kIvory);
-    if(view.effectPageCount>1) {
-        const mtg_ui::Rect buttons[]={mtg_ui::kEffectPrevious,mtg_ui::kEffectNext};
-        for(int i=0;i<2;++i) {
-            const auto &r=buttons[i];
-            const bool enabled=i?view.effectPage+1<view.effectPageCount:view.effectPage>0;
-            chromePanel(r.x,r.y,r.w,r.h,9,enabled?kGold:kGoldDim,color(6,29,22));
-            aaText({r.x+3,r.y+2,r.w-6,r.h-4},i?">":"<",FreeSerif24pt7b,20,enabled?kIvory:kMuted);
-        }
-    }
 }
 
 // Only the transient overlay uses these colors and geometry. The existing
@@ -2205,6 +2219,27 @@ void displayTask(void *) {
         gMenuSliding=false;
         gNavSliding=false;
         gMenuCacheValid=false;
+        // Scrolling the popup must not rerender the underlying dashboard.
+        // Transfer only its list band when no other visible state changed.
+        if(changed && hadFrame && previous.gameMode && snapshot.gameMode &&
+           previous.game.screen==MtgScreen::StatusPanel &&
+           snapshot.game.screen==MtgScreen::StatusPanel &&
+           previous.game.artworkRevision==snapshot.game.artworkRevision &&
+           std::strcmp(previous.game.deckId,snapshot.game.deckId)==0 &&
+           previous.game.effectScrollPx!=snapshot.game.effectScrollPx &&
+           previous.game.effectTotalRows==snapshot.game.effectTotalRows &&
+           previous.game.activeEffects==snapshot.game.activeEffects &&
+           previous.game.customActiveCount==snapshot.game.customActiveCount &&
+           previous.game.activeBadgeCount==snapshot.game.activeBadgeCount &&
+           previous.game.batteryPercent==snapshot.game.batteryPercent) {
+            drawEffectList(snapshot.game);
+            constexpr auto list=mtg_ui::kEffectList;
+            if(!presentRows(list.y,list.y+list.h)) break;
+            drawnGeneration=snapshot.generation;
+            previous=snapshot;
+            hadFrame=true;
+            continue;
+        }
         if (changed) {
             DirtyRows dirty = calculateDamage(previous, snapshot, hadFrame);
             const bool sameDashboard=hadFrame && previous.gameMode && snapshot.gameMode &&

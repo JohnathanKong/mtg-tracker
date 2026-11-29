@@ -3,7 +3,33 @@
 #include <cstdint>
 namespace mtg_emblems {
 constexpr int kMax=100;
-constexpr int pages(int count) { return (3+count+2)/3; }
+// One list: custom effects first, then the three original built-ins.
+// Identical index mapping is used for rendering and tap hit-testing.
+constexpr int kBuiltins=3;
+constexpr int kRowStride=41;
+constexpr int kRowHeight=37;
+constexpr int kViewportHeight=3*kRowStride;
+constexpr int kVisibleRows=kViewportHeight/kRowStride+1;
+struct Entry { int custom=-1,builtin=-1; };
+constexpr Entry entryAt(int index,int customCount) {
+    if(index<0 || index>=customCount+kBuiltins) return {};
+    return index<customCount?Entry{index,-1}:Entry{-1,index-customCount};
+}
+constexpr int maxScroll(int count) {
+    return std::max(0,count*kRowStride-(kRowStride-kRowHeight)-kViewportHeight);
+}
+constexpr int clampScroll(int pixels,int count) {
+    return std::clamp(pixels,0,maxScroll(count));
+}
+constexpr int rowOffset(int scroll,int slot) {
+    return slot*kRowStride-scroll%kRowStride;
+}
+constexpr int tappedIndex(int y,int scroll,int count) {
+    if(y<0 || y>=kViewportHeight) return -1;
+    const int position=y+scroll;
+    const int index=position/kRowStride;
+    return index<count && position%kRowStride<kRowHeight?index:-1;
+}
 // Separate NVS record: preserve existing life/counter/built-in effect saves.
 struct Saved {
     uint32_t magic=0x4D54454D;

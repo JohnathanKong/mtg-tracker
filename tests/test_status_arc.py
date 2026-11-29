@@ -18,5 +18,17 @@ class StatusPlaquesTests(unittest.TestCase):
         self.assertIn("if (mtg_ui::contains(mtg_ui::kEffectsPlaque,x,y))",game)
         self.assertNotIn("statusPullGesture",game)
         self.assertIn("if (mtg_ui::contains(mtg_ui::kBatteryPlaque,x,y)) return;",game)
+    def test_custom_effects_are_ordinary_scrollable_rows(self):
+        game=(ROOT/"main/mtg_game.cpp").read_text()
+        display=(ROOT/"main/mtg_display.cpp").read_text()
+        self.assertIn("mtg_emblems::entryAt(i,int(emblems.size()))",game)
+        self.assertIn("mtg_emblems::entryAt(index,int(emblems.size()))",game)
+        self.assertIn("gActiveEmblems.toggle(crcId(emblems[size_t(entry.custom)].id))",game)
+        self.assertIn("gView.effectScrollPx=0;",game)
+        self.assertIn("if(draggingEffects)",game)
+        self.assertIn("drawUploadedIcon(r.x+11,r.y+5,row.customIcon)",display)
+        self.assertIn("drawEffectList(snapshot.game);",display)
+        self.assertNotIn("effectPageCount",game+display)
+        self.assertNotIn("kEffectNext",game+display)
 if __name__=="__main__":
     unittest.main()
