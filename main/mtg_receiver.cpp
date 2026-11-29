@@ -11,6 +11,7 @@
 #include <cinttypes>
 #include <cstring>
 #include <string>
+#include <sys/time.h>
 
 #include "mtg_display.h"
 #include "mtg_game.h"
@@ -293,7 +294,28 @@ void processLine(const char *command) {
     }
     if (std::strcmp(command, "MTG1 CAPS") == 0) {
         if (receiving) { replyError("BUSY"); return; }
+        // Keep the legacy capability reply byte-for-byte so older
+        // desktop applications can still synchronize decks and artwork.
         reply("MTG1 CAPS ART RGB565 360 360 1024");
+        return;
+    }
+    if (std::strcmp(command,"MTG1 CAPS TIME")==0) {
+        if (receiving) { replyError("BUSY"); return; }
+        reply("MTG1 CAPS TIME");
+        return;
+    }
+    if (std::strncmp(command,"MTG1 TIME ",10)==0) {
+        if (receiving) { replyError("BUSY"); return; }
+        // Desktop sends local civil time as seconds on the UTC scale.
+        // No fabricated time after a cold start; sync again after loss of power.
+        char *end=nullptr;
+        const long long seconds=std::strtoll(command+10,&end,10);
+        if (!end || end==command+10 || *end || seconds<1700000000LL ||
+            seconds>4102444800LL) { reply("MTG1 ERROR TIME"); return; }
+        timeval tv{};
+        tv.tv_sec=static_cast<time_t>(seconds);
+        if (settimeofday(&tv,nullptr)!=0) { reply("MTG1 ERROR TIME"); return; }
+        reply("MTG1 TIME OK");
         return;
     }
     if (std::strcmp(command, "MTG1 STATUS") == 0) {

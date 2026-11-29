@@ -35,6 +35,19 @@ if(NOT MTG_EDITOR_RESULT EQUAL 0)
 endif()
 message(STATUS "${MTG_EDITOR_OUTPUT}")
 
+# The top status arc uses a separately extracted layer of the approved art.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_LIST_DIR}/../assets/status_arc.rgba.zlib"
+    "${CMAKE_CURRENT_LIST_DIR}/../tools/gen_status_arc.py")
+execute_process(
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../tools/gen_status_arc.py"
+            "${MTG_GENERATED_DIR}"
+    RESULT_VARIABLE MTG_STATUS_RESULT
+)
+if(NOT MTG_STATUS_RESULT EQUAL 0)
+    message(FATAL_ERROR "Invalid approved status arc asset")
+endif()
+
 idf_component_register(
     SRCS "mtg_receiver.cpp" "mtg_display.cpp" "mtg_game.cpp"
     EMBED_FILES
@@ -60,6 +73,7 @@ idf_component_register(
         "full_editor_check_off.rgba"
         "full_editor_thumb.rgba"
         "full_editor_font.bin"
+        "status_arc.rgba"
     PRIV_REQUIRES
         esp_driver_usb_serial_jtag
         esp_driver_spi

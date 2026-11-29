@@ -21,6 +21,7 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <ctime>
 #include <vector>
 
 #include "cJSON.h"
@@ -300,6 +301,13 @@ void rebuildDefaults() {
     }
 }
 
+int localClockMinute() {
+    const std::time_t local=std::time(nullptr);
+    if (local<1700000000) return -1;
+    std::tm t{};
+    if (!gmtime_r(&local,&t)) return -1;
+    return t.tm_hour*60+t.tm_min;
+}
 void writeState() {
     if (gDecks.empty() || gActiveDeckIndex < 0 ||
         gActiveDeckIndex >= int(gDecks.size())) return;
@@ -337,6 +345,8 @@ void writeState() {
     key[0] = 'p';
     if (err == ESP_OK)
         err = nvs_set_blob(handle, key, &opponents, sizeof(opponents));
+    key[0]='b';
+    if (err == ESP_OK) err=nvs_set_u8(handle,key,gView.activeEffects);
     if (err == ESP_OK)
         err = nvs_set_str(handle, "active", gDecks[size_t(gActiveDeckIndex)].id.c_str());
     if (err == ESP_OK) err = nvs_commit(handle);
@@ -346,6 +356,7 @@ void writeState() {
 }
 
 void loadState(const std::string &id) {
+    gView.activeEffects=0;
     Saved save;
     StoredCounters extras;
     bool hasExtras = false;
@@ -368,6 +379,9 @@ void loadState(const std::string &id) {
         hasOpponents = nvs_get_blob(handle, key, &opponents, &length) == ESP_OK &&
                        length == sizeof(opponents) && opponents.magic == 0x4D54444D &&
                        opponents.count >= 1 && opponents.count <= kMaxOpponents;
+        key[0]='b';
+        uint8_t effects=0;
+        if (nvs_get_u8(handle,key,&effects)==ESP_OK) gView.activeEffects=effects&7u;
         nvs_close(handle);
     }
     gView.life = save.life; gView.poison = save.poison; gView.rad = save.rad;
@@ -457,6 +471,7 @@ void publish() {
         gDelta.select(selectedDeltaKey());
         gDelta.expire(esp_timer_get_time());
     }
+    gView.clockMinute=localClockMinute();
     gView.deltaVisible=gDelta.active();
     gView.deltaValue=gDelta.net;
     refreshCounterView();
@@ -733,9 +748,25 @@ void changeOpponentCount(int delta) {
 
 void tap(int x, int y) {
     if (gDecks.empty()) return;
+    if (gView.screen==MtgScreen::StatusPanel) {
+        if (mtg_ui::contains(mtg_ui::kEffectDone,x,y)) {
+            gView.screen=MtgScreen::Dashboard;
+            publish();
+            return;
+        }
+        for (int i=0;i<3;++i) if(mtg_ui::contains(mtg_ui::kEffectRows[i],x,y)) {
+            gView.activeEffects^=uint8_t(1u<<i);
+            gDirty=true;
+            gLastChange=esp_timer_get_time();
+            publish();
+            break;
+        }
+        return;
+    }
     if (gView.screen == MtgScreen::ConfirmReset) {
         if (x >= 73 && x <= 175 && y >= 196 && y <= 247) {
             gView.life = 40;
+            gView.activeEffects=0;
             gView.poison = gView.rad = gView.damage = gView.casts = gView.deaths = 0;
             // New games start with exactly three opponents and no damage dealt.
             gOpponentCount = 3;
@@ -894,6 +925,7 @@ void task(void *) {
     float editMomentumVelocity = 0.0f;
     float editMomentumPosition = 0.0f;
     int64_t editMomentumLastUs = 0;
+    int64_t lastClockCheckUs=0;
     while (true) {
         if (gReloadPending.exchange(false)) {
             gView.damageDragActive=false;
@@ -988,7 +1020,8 @@ void task(void *) {
             }
             const bool editTarget = mtg_ui::contains(mtg_ui::kEditButton,startX,startY);
             if (gView.screen == MtgScreen::Dashboard && !damageSwipe &&
-                !editTarget && startY >= 42 && startY <= 335 &&
+                !editTarget && !mtg_ui::statusPullAt(startX,startY) &&
+                startY >= 42 && startY <= 335 &&
                 startX >= 25 && startX <= 335 && gView.pageCount > 1) {
                 const int dx = x - startX, dy = y - startY;
                 if (!draggingCounterPages && std::abs(dx) >= 10 &&
@@ -1027,6 +1060,14 @@ void task(void *) {
             const int dx = touchX - startX;
             const int dy = touchY - startY;
             if (gView.screen==MtgScreen::Dashboard &&
+                mtg_ui::statusPullGesture(startX,startY,dx,dy)) {
+                gView.screen=MtgScreen::StatusPanel;
+                publish();
+            } else if (gView.screen==MtgScreen::StatusPanel && dy<=-28 &&
+                       std::abs(dx)<-dy) {
+                gView.screen=MtgScreen::Dashboard;
+                publish();
+            } else if (gView.screen==MtgScreen::Dashboard &&
                 mtg_ui::damageControlAt(startX,startY)!=0) {
                 // A little touch jitter must not turn a button press into
                 // a carousel drag. A deliberate larger movement is ignored.
@@ -1108,6 +1149,11 @@ void task(void *) {
                 editMomentumVelocity = 0.0f;
         }
         // Expire without requiring another knob turn or touchscreen event.
+        const int64_t clockCheckUs=esp_timer_get_time();
+        if (clockCheckUs-lastClockCheckUs>=1000000) {
+            lastClockCheckUs=clockCheckUs;
+            if (localClockMinute()!=gView.clockMinute) publish();
+        }
         if (gDelta.expire(esp_timer_get_time())) publish();
         if (gDirty && esp_timer_get_time() - gLastChange >= 1500000)
             writeState();

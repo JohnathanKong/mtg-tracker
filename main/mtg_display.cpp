@@ -62,6 +62,7 @@ uint32_t gLoadedArtRevision = 0;
 bool gHasArt = false;
 // All transparent assets are generated once at native display dimensions.
 extern "C" const uint8_t hudAsset[] asm("_binary_hud_chrome_rgba_start");
+extern "C" const uint8_t statusArcAsset[] asm("_binary_status_arc_rgba_start");
 extern "C" const uint8_t playerAsset[] asm("_binary_player_normal_rgba_start");
 extern "C" const uint8_t playerSelectedAsset[] asm("_binary_player_selected_rgba_start");
 extern "C" const uint8_t tealAsset[] asm("_binary_counter_teal_rgba_start");
@@ -989,7 +990,7 @@ void drawDashboard(const MtgGameView &view) {
     }
 
     if (!gHasArt)
-        atlasText({88, 55, 184, 21}, "SYNC ART", 0, kMuted);
+        atlasText({88, 72, 184, 19}, "SYNC ART", 0, kMuted);
 
     // LIFE / CASTS / TAX / COMMANDER DAMAGE are the fixed lettering
     // from the approved master, not newly placed labels across gold trim.
@@ -1025,6 +1026,100 @@ void drawDashboard(const MtgGameView &view) {
                   i==view.page?kGold:color(103,112,103));
     }
     // Optional counter selection is handled by EDIT, not a plus icon.
+}
+
+// Small status symbols sit at their measured positions on the approved arc.
+// Alpha-downsample the existing antialiased symbols without changing their
+// original sprites or any dashboard tracker icon.
+void drawArcIcon(int cx,int cy,mtg_icons::Icon id,int size) {
+    const auto &s=mtg_icons::sprite(id);
+    for(int y=0;y<size;++y) for(int x=0;x<size;++x) {
+        int total=0,count=0;
+        const int x0=x*24/size,x1=(x+1)*24/size;
+        const int y0=y*24/size,y1=(y+1)*24/size;
+        for(int sy=y0;sy<y1;++sy) for(int sx=x0;sx<x1;++sx) {
+            total+=s.alpha[sy*24+sx];++count;
+        }
+        if(count) blendInk(cx-size/2+x,cy-size/2+y,247,218,142,total/count);
+    }
+}
+void drawArcCrown(int x,int y,int size) {
+    const float scale=float(size)/14.0f;
+    auto line=[&](float a,float b,float c,float d) {
+        softStroke(x+a*scale,y+b*scale,x+c*scale,y+d*scale,1.3f*scale,247,218,142);
+    };
+    line(-6,-4,-4,4);line(-4,4,4,4);line(4,4,6,-4);
+    line(6,-4,2,0);line(2,0,0,-5);line(0,-5,-2,0);
+    line(-2,0,-6,-4);line(-4,6,4,6);
+}
+void drawArcCards(int x,int y,int size) {
+    const float scale=float(size)/16.0f;
+    auto line=[&](float a,float b,float c,float d) {
+        softStroke(x+a*scale,y+b*scale,x+c*scale,y+d*scale,1.1f*scale,247,218,142);
+    };
+    // Three fanned cards, like the sample art.
+    line(-2,-6,3,-6);line(3,-6,3,6);line(3,6,-2,6);line(-2,6,-2,-6);
+    line(-3,-6,-7,-4);line(-7,-4,-4,7);line(-4,7,-1,6);
+    line(4,-6,8,-4);line(8,-4,5,7);line(5,7,3,6);
+}
+void drawArcEffect(int index,int x,int y,int size) {
+    if(index==0) drawArcCrown(x,y,size);
+    else if(index==1) drawArcIcon(x,y,mtg_icons::Icon::CitysBlessing,size);
+    else drawArcCards(x,y,size);
+}
+void drawBatteryArc(int percent) {
+    // The right side of the arc is angled as in the approved reference.
+    constexpr float cx=235.0f,cy=31.0f,ang=0.36f;
+    const float c=std::cos(ang),s=std::sin(ang);
+    auto line=[&](float x,float y,float a,float b,uint8_t r,uint8_t g,uint8_t bl,float width) {
+        softStroke(cx+c*x-s*y,cy+s*x+c*y,cx+c*a-s*b,cy+s*a+c*b,width,r,g,bl);
+    };
+    line(-7,-4,7,-4,247,218,142,1.1f);line(7,-4,7,4,247,218,142,1.1f);
+    line(7,4,-7,4,247,218,142,1.1f);line(-7,4,-7,-4,247,218,142,1.1f);
+    line(8,-1,8,1,247,218,142,2.0f);
+    if(percent>=0) {
+        const int segments=std::clamp((percent+24)/25,0,4);
+        for(int i=0;i<segments;++i) line(-4.7f+i*2.9f,-2,-4.7f+i*2.9f,2,111,229,143,2.0f);
+    }
+    char label[8];
+    if(percent<0) std::snprintf(label,sizeof(label),"--%%");
+    else std::snprintf(label,sizeof(label),"%d%%",std::clamp(percent,0,100));
+    aaText({246,34,27,14},label,FreeSerif24pt7b,9,kIvory);
+}
+void drawStatusArc(const MtgGameView &view) {
+    assetBlit(statusArcAsset,0,0,360,mtg_ui::kStatusArcHeight);
+    constexpr int cx[3]={86,101,117},cy[3]={51,41,33};
+    // Only active binary effects are visible in their fixed arc positions.
+    for(int i=0;i<3;++i)
+        if(view.activeEffects&(1u<<i)) drawArcEffect(i,cx[i],cy[i],12);
+    if(!view.activeEffects) {
+        softStroke(96,39,101,43,1.25f,247,218,142);
+        softStroke(101,43,106,39,1.25f,247,218,142);
+    }
+    char clock[24];
+    if(view.clockMinute<0) std::snprintf(clock,sizeof(clock),"--:--");
+    else std::snprintf(clock,sizeof(clock),"%02d:%02d",view.clockMinute/60,view.clockMinute%60);
+    aaText({157,12,46,16},clock,FreeSerif24pt7b,12,kIvory);
+    drawBatteryArc(view.batteryPercent);
+}
+void drawQuickEffects(const MtgGameView &view) {
+    // Functional provisional panel only; its own art will be approved
+    // independently, rather than modifying either approved existing screen.
+    chromePanel(42,77,276,211,18,kGold,color(5,30,23));
+    aaText({65,83,230,23},"ACTIVE EFFECTS",FreeSerif24pt7b,17,kIvory);
+    const char *labels[]={"Monarch","City's Blessing","Unlimited Hand Size"};
+    for(int i=0;i<3;++i) {
+        const auto r=mtg_ui::kEffectRows[i];
+        const bool active=(view.activeEffects&(1u<<i))!=0;
+        chromePanel(r.x,r.y,r.w,r.h,12,active?kGold:kGoldDim,
+                    active?color(14,66,40):color(6,29,22));
+        drawArcEffect(i,r.x+23,r.y+17,20);
+        aaText({r.x+43,r.y+3,r.w-80,r.h-6},labels[i],FreeSerif24pt7b,15,kIvory);
+        assetBlit(active?checkboxChecked:checkboxUnchecked,r.x+r.w-29,r.y+8,20,20);
+    }
+    const auto done=mtg_ui::kEffectDone;
+    chromePanel(done.x,done.y,done.w,done.h,10,kGold,color(14,66,40));
+    aaText({done.x+5,done.y+3,done.w-10,done.h-6},"DONE",FreeSerif24pt7b,17,kIvory);
 }
 
 // Only the transient overlay uses these colors and geometry. The existing
@@ -1308,10 +1403,10 @@ bool presentRows(int startRow, int endRow) {
 }
 struct DirtyRows {
     struct Range { int start, end; };
-    Range ranges[6]{};
+    Range ranges[8]{};
     int count = 0;
     void add(int start, int end) {
-        if (count < 6) ranges[count++] = {start,end};
+        if (count < 8) ranges[count++] = {start,end};
     }
     static DirtyRows full() { DirtyRows d; d.add(0,kHeight); return d; }
 };
@@ -1350,7 +1445,10 @@ DirtyRows calculateDamage(const PendingStatus &before,
     if (b.screen != MtgScreen::Dashboard)
         return DirtyRows::full();
 
-    if (a.deltaVisible!=b.deltaVisible ||
+    if (a.activeEffects!=b.activeEffects || a.clockMinute!=b.clockMinute ||
+        a.batteryPercent!=b.batteryPercent)
+        dirty.add(0,mtg_ui::kStatusArcHeight);
+    else if (a.deltaVisible!=b.deltaVisible ||
         (b.deltaVisible && a.deltaValue!=b.deltaValue))
         dirty.add(mtg_ui::kDelta.y,mtg_ui::kDelta.y+mtg_ui::kDelta.h);
     if (a.life != b.life ||
@@ -1583,18 +1681,18 @@ void displayTask(void *) {
             else if (gBottomAnimation == BottomAnimation::SnapBack)
                 drawBottomFingerDrag(gSlideFromGame,gSnapFromOffset);
             if (damageMoving && !damageOnly) drawDamageStrip(snapshot.game);
-            if (snapshot.gameMode && snapshot.game.screen==MtgScreen::Dashboard &&
-                snapshot.game.deckCount>0) {
-                // Restore the original art beneath the badge on every change
-                // or expiry, including fast partial redraws while swiping.
-                if (sameDashboard && gBackdrop && gBackdropValid &&
-                    (previous.game.deltaVisible || snapshot.game.deltaVisible)) {
-                    constexpr auto r=mtg_ui::kDelta;
-                    for (int y=r.y;y<r.y+r.h;++y)
-                        std::memcpy(gFrame+size_t(y)*360u+r.x,
-                                    gBackdrop+size_t(y)*360u+r.x,size_t(r.w)*2u);
+            if (snapshot.gameMode && snapshot.game.deckCount>0 &&
+                (snapshot.game.screen==MtgScreen::Dashboard ||
+                 snapshot.game.screen==MtgScreen::StatusPanel)) {
+                // Restore the unmodified HUD artwork before compositing the
+                // status layer, even on the fast paths for carousel motion.
+                if (sameDashboard && gBackdrop && gBackdropValid) {
+                    std::memcpy(gFrame,gBackdrop,
+                        size_t(mtg_ui::kStatusArcHeight)*360u*2u);
                 }
-                drawChangeBadge(snapshot.game);
+                drawStatusArc(snapshot.game);
+                if (snapshot.game.screen==MtgScreen::Dashboard) drawChangeBadge(snapshot.game);
+                else drawQuickEffects(snapshot.game);
             }
             if (!presentDirty(dirty)) {
                 ESP_LOGE(kTag, "LCD transfer failed; USB sync remains active");
