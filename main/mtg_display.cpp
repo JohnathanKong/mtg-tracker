@@ -13,6 +13,7 @@
 #include "mtg_editor_font.h"
 #include "mtg_scroll.h"
 #include "mtg_menu_slide.h"
+#include "mtg_sprite_cache.h"
 #include "panel_init_commands.h"
 #include "fonts/FreeSans9pt7b.h"
 #include "fonts/FreeSans18pt7b.h"
@@ -289,7 +290,18 @@ void loadArtFor(const MtgGameView &view) {
 // The artwork and all numbers remain live. This indexed decorative layer
 // contains ONLY antialiased gold curves, ornamental crests and blank counter
 // capsules. The 32-entry palette is RGBA; index zero is fully transparent.
+// Capture only the moving component, not the stationary background.
+// All existing text and artwork routines can rasterize into this target.
+mtg_sprite_cache::Pixel *gCapture=nullptr;
+int gCaptureX=0,gCaptureY=0,gCaptureW=0,gCaptureH=0;
+
 void blendInk(int x, int y, uint8_t red, uint8_t green, uint8_t blue, int alpha) {
+    if(gCapture) {
+        const int sx=x-gCaptureX,sy=y-gCaptureY;
+        if(sx>=0 && sx<gCaptureW && sy>=0 && sy<gCaptureH)
+            mtg_sprite_cache::over(gCapture[sy*gCaptureW+sx],red,green,blue,alpha);
+        return;
+    }
     if (x < 0 || y < 0 || x >= kWidth || y >= kHeight || alpha <= 0) return;
     if (gCounterClip && (x < gClipLeft || x > gClipRight ||
                           y < gClipTop || y > gClipBottom)) return;
@@ -306,6 +318,93 @@ void blendInk(int x, int y, uint8_t red, uint8_t green, uint8_t blue, int alpha)
                       unsigned((green * alpha + g * (255 - alpha) + 127) / 255),
                       unsigned((blue * alpha + b * (255 - alpha) + 127) / 255)));
 }
+// Bounded, lazily allocated PSRAM caches: two pages of counters, two
+// pages of commander damage and a viewport plus two editor rows.
+// Keys include every visual input; changes rerasterize only that sprite.
+struct SpriteKey {
+    int kind=0,value=0,variant=0;
+    bool selected=false;
+    const char *label="";
+};
+struct CachedSprite {
+    mtg_sprite_cache::Pixel *pixels=nullptr;
+    uint16_t *opaque=nullptr;
+    int kind=0,value=0,variant=0,w=0,h=0;
+    bool selected=false,valid=false;
+    char label[36]{};
+    uint32_t used=0;
+};
+CachedSprite gCounterSprites[4],gDamageSprites[6],gEditorSprites[8];
+uint32_t gSpriteUse=0;
+template<size_t N,class Paint>
+bool drawCachedSprite(CachedSprite (&pool)[N],SpriteKey key,int baseX,int baseY,
+                      int w,int h,int x,int y,Paint paint) {
+    CachedSprite *entry=&pool[0];
+    bool hit=false;
+    for(auto &s:pool) {
+        if(s.valid && s.kind==key.kind && s.value==key.value &&
+            s.variant==key.variant && s.selected==key.selected &&
+            s.w==w && s.h==h && std::strcmp(s.label,key.label)==0) {
+            entry=&s;hit=true;break;
+        }
+        if(!s.valid || (entry->valid && s.used<entry->used)) entry=&s;
+    }
+    if(!hit) {
+        entry->valid=false;
+        const size_t n=size_t(w)*h;
+        if(!entry->pixels || entry->w!=w || entry->h!=h) {
+            heap_caps_free(entry->pixels);heap_caps_free(entry->opaque);
+            entry->pixels=static_cast<mtg_sprite_cache::Pixel *>(
+                heap_caps_malloc(n*sizeof(mtg_sprite_cache::Pixel),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
+            entry->opaque=static_cast<uint16_t *>(
+                heap_caps_malloc(n*sizeof(uint16_t),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
+            if(!entry->pixels || !entry->opaque) {
+                heap_caps_free(entry->pixels);heap_caps_free(entry->opaque);
+                entry->pixels=nullptr;entry->opaque=nullptr;
+                return false;
+            }
+        }
+        std::memset(entry->pixels,0,n*sizeof(mtg_sprite_cache::Pixel));
+        const bool clip=gCounterClip;
+        gCounterClip=false;
+        gCapture=entry->pixels;gCaptureX=baseX;gCaptureY=baseY;
+        gCaptureW=w;gCaptureH=h;
+        paint(baseX,baseY);
+        gCapture=nullptr;gCounterClip=clip;
+        for(size_t i=0;i<n;++i) {
+            const auto &px=entry->pixels[i];
+            entry->opaque[i]=color(px.r,px.g,px.b);
+        }
+        entry->kind=key.kind;entry->value=key.value;entry->variant=key.variant;
+        entry->selected=key.selected;entry->w=w;entry->h=h;
+        std::snprintf(entry->label,sizeof(entry->label),"%s",key.label);
+        entry->valid=true;
+    }
+    entry->used=++gSpriteUse;
+    const mtg_sprite_cache::Clip limit=gCounterClip?
+        mtg_sprite_cache::Clip{std::max(0,gClipLeft),std::max(0,gClipTop),
+            std::min(kWidth,gClipRight+1),std::min(kHeight,gClipBottom+1)}:
+        mtg_sprite_cache::Clip{0,0,kWidth,kHeight};
+    const auto v=mtg_sprite_cache::visible(x,y,w,h,limit);
+    for(int yy=v.top;yy<v.bottom;++yy) {
+        const size_t row=size_t(yy-y)*w;
+        for(int xx=v.left;xx<v.right;) {
+            const size_t pos=row+size_t(xx-x);
+            const auto &px=entry->pixels[pos];
+            if(px.a==255) {
+                const int first=xx++;
+                while(xx<v.right && entry->pixels[row+size_t(xx-x)].a==255) ++xx;
+                std::memcpy(gFrame+size_t(yy)*kWidth+first,entry->opaque+pos,
+                            size_t(xx-first)*sizeof(uint16_t));
+            } else {
+                if(px.a) blendInk(xx,yy,px.r,px.g,px.b,px.a);
+                ++xx;
+            }
+        }
+    }
+    return true;
+}
+
 // Restore the *original painted gold and dark-glass chrome*. Earlier versions
 // blanked whole rectangular areas to erase sample text, accidentally removing
 // the Life crest, player-box edges and outer ring. Preserve intact ornament
@@ -710,6 +809,19 @@ void drawSmallCounter(int x,int y,const MtgTile &tile,int index) {
     atlasText({x+43,y+5,38,22},value,1,tile.selected?kTeal:kIvory);
 }
 
+void drawCachedCounter(int x,int y,const MtgTile &tile,int slot) {
+    const bool pulse=gBottomAnimation==BottomAnimation::Pulse &&
+        gAnimatedTile==slot && gAnimationProgress<0.5f;
+    const auto &r=slot==0?mtg_ui::kOptionalLeft:mtg_ui::kOptionalRight;
+    const SpriteKey key{slot,tile.value,static_cast<int>(tile.icon),
+                        tile.selected,""};
+    // Pulse affects the frame but not the number color, so distinguish it.
+    SpriteKey visual=key;
+    if(pulse) visual.kind+=2;
+    auto paint=[&](int px,int py){drawSmallCounter(px,py,tile,slot);};
+    if(!drawCachedSprite(gCounterSprites,visual,r.x,r.y,r.w,r.h,x,y,paint))
+        paint(x,y);
+}
 void drawEditCounterButton() {
     assetBlit(pencilAsset,mtg_ui::kEditButton.x,mtg_ui::kEditButton.y,
               mtg_ui::kEditButton.w,mtg_ui::kEditButton.h);
@@ -778,11 +890,18 @@ void drawEditDynamic(const MtgGameView &view) {
     gClipTop=kViewportTop;gClipBottom=kViewportBottom-1;
     for (int i=0;i<view.choiceCount && i<kVisibleRows;++i) {
         const int y=kViewportTop+kRowInsetY+i*kRowHeight-view.editRowOffsetPx;
-        assetBlit(fullEditorRow,kListLeft,y,kListRight-kListLeft,kRowArtHeight);
-        assetBlit(view.choices[i].checked?fullEditorCheckOn:fullEditorCheckOff,
-                  kCheckX,y+4,20,20);
-        drawTrackerIcon(kIconX,y+2,view.choices[i].icon);
-        drawEditorLabel({kLabelX,y,kLabelRight-kLabelX,kRowArtHeight},view.choices[i].label);
+        const auto &choice=view.choices[i];
+        auto paint=[&](int x,int rowY) {
+            assetBlit(fullEditorRow,x,rowY,kListRight-kListLeft,kRowArtHeight);
+            assetBlit(choice.checked?fullEditorCheckOn:fullEditorCheckOff,
+                      x+kCheckX-kListLeft,rowY+4,20,20);
+            drawTrackerIcon(x+kIconX-kListLeft,rowY+2,choice.icon);
+            drawEditorLabel({x+kLabelX-kListLeft,rowY,kLabelRight-kLabelX,kRowArtHeight},choice.label);
+        };
+        const SpriteKey key{0,0,static_cast<int>(choice.icon),choice.checked,choice.label};
+        if(!drawCachedSprite(gEditorSprites,key,kListLeft,kViewportTop+kRowInsetY,
+            kListRight-kListLeft,kRowArtHeight,kListLeft,y,paint))
+            paint(kListLeft,y);
     }
     gCounterClip=false;
 
@@ -849,7 +968,8 @@ void drawDamageControls() {
             softStroke(float(x),float(y-5),float(x),float(y+5),3.0f,255,238,187);
     }
 }
-void drawDamagePage(const int *indices,const int *values,int selected,int shift) {
+void drawDamagePage(const int *indices,const int *values,int selected,int shift,
+                    bool cached=false) {
     for(int slot=0;slot<3;++slot) {
         const int opponent=indices[slot];
         if(!opponent)continue;
@@ -857,13 +977,17 @@ void drawDamagePage(const int *indices,const int *values,int selected,int shift)
         const int x=r.x+shift;
         if (x+r.w<=mtg_ui::kDamageLeft || x>mtg_ui::kDamageRight) continue;
         const bool active=selected==opponent-1;
-        assetBlit(active?playerSelectedAsset:playerAsset,x,r.y,r.w,r.h);
-        // P + signed 32-bit decimal (11 chars) + NUL fits in 16 bytes.
-        char player[16],number[24];
-        std::snprintf(player,sizeof(player),"P%d",opponent);
-        atlasText({x+17,r.y+5,53,10},player,0,kGold);
-        std::snprintf(number,sizeof(number),"%d",values[slot]);
-        atlasText({x+13,r.y+16,61,19},number,1,active?kTeal:kIvory);
+        auto paint=[&](int px,int py) {
+            assetBlit(active?playerSelectedAsset:playerAsset,px,py,r.w,r.h);
+            char player[16],number[24];
+            std::snprintf(player,sizeof(player),"P%d",opponent);
+            atlasText({px+17,py+5,53,10},player,0,kGold);
+            std::snprintf(number,sizeof(number),"%d",values[slot]);
+            atlasText({px+13,py+16,61,19},number,1,active?kTeal:kIvory);
+        };
+        const SpriteKey key{opponent,values[slot],0,active,""};
+        if(!cached || !drawCachedSprite(gDamageSprites,key,r.x,r.y,r.w,r.h,x,r.y,paint))
+            paint(x,r.y);
     }
 }
 
@@ -890,7 +1014,8 @@ void beginDamageMotion(const MtgGameView &old,const MtgGameView &now) {
     gDamageMotion=DamageMotion{};
     gDamageMotion.active=true;
     gDamageMotion.commit=commit;
-    gDamageMotion.startedUs=esp_timer_get_time();
+    // Arm the clock after the first LCD transfer, not during cache setup.
+    gDamageMotion.startedUs=0;
     for(int i=0;i<3;++i) {
         gDamageMotion.oldIndices[i]=old.damageIndices[i];
         gDamageMotion.oldValues[i]=old.damageValues[i];
@@ -919,15 +1044,14 @@ void drawDamageStrip(const MtgGameView &view) {
     gClipTop=mtg_ui::kDamageTop;gClipBottom=mtg_ui::kDamageBottom;
     if (view.damageDragActive) {
         const int offset=view.damageDragOffsetPx;
-        drawDamagePage(view.damageIndices,view.damageValues,view.selectedDamage,offset);
+        drawDamagePage(view.damageIndices,view.damageValues,view.selectedDamage,offset,true);
         if (offset && view.damageDragTargetPage>=0)
             drawDamagePage(view.damageDragIndices,view.damageDragValues,
-                           view.selectedDamage,offset+(offset<0?mtg_ui::kDamageTravel:-mtg_ui::kDamageTravel));
+                           view.selectedDamage,offset+(offset<0?mtg_ui::kDamageTravel:-mtg_ui::kDamageTravel),true);
     } else if (gDamageMotion.active) {
-        constexpr int64_t duration=220000;
-        const float p=std::clamp(float(esp_timer_get_time()-gDamageMotion.startedUs)/
-                                float(duration),0.0f,1.0f);
-        const float ease=p*p*(3.0f-2.0f*p);
+        const float p=gDamageMotion.startedUs?
+            mtg_menu_slide::progress(esp_timer_get_time()-gDamageMotion.startedUs):0.0f;
+        const float ease=mtg_menu_slide::ease(p);
         const int offset=int(std::lround(gDamageMotion.fromOffset+
                             (gDamageMotion.toOffset-gDamageMotion.fromOffset)*ease));
         if(p>=1.0f) {
@@ -935,14 +1059,14 @@ void drawDamageStrip(const MtgGameView &view) {
             drawDamagePage(view.damageIndices,view.damageValues,view.selectedDamage,0);
         } else if(gDamageMotion.commit) {
             drawDamagePage(gDamageMotion.oldIndices,gDamageMotion.oldValues,
-                           view.selectedDamage,offset);
+                           view.selectedDamage,offset,true);
             drawDamagePage(view.damageIndices,view.damageValues,view.selectedDamage,
-                           offset-gDamageMotion.toOffset);
+                           offset-gDamageMotion.toOffset,true);
         } else {
-            drawDamagePage(view.damageIndices,view.damageValues,view.selectedDamage,offset);
+            drawDamagePage(view.damageIndices,view.damageValues,view.selectedDamage,offset,true);
             drawDamagePage(gDamageMotion.neighborIndices,gDamageMotion.neighborValues,
                            view.selectedDamage,offset+(gDamageMotion.fromOffset<0?
-                           mtg_ui::kDamageTravel:-mtg_ui::kDamageTravel));
+                           mtg_ui::kDamageTravel:-mtg_ui::kDamageTravel),true);
         }
     } else {
         drawDamagePage(view.damageIndices,view.damageValues,view.selectedDamage,0);
@@ -1076,6 +1200,14 @@ void drawMenuPosition(const MtgGameView &view) {
         aaText({80,260,200,26},"SYNC FROM DESKTOP",FreeSerif24pt7b,14,kIvory);
     }
 }
+void drawBottomDots(const MtgGameView &view) {
+    const int dots = std::min(5,std::max(1,view.pageCount));
+    const int dotStart=179-(dots-1)*12/2;
+    if(view.pageCount>1) for(int i=0;i<dots;++i) {
+        fillRound(dotStart+i*12-3,255,6,6,3,
+                  i==view.page?kGold:color(103,112,103));
+    }
+}
 void drawDashboard(const MtgGameView &view) {
     if(view.screen==MtgScreen::ChooseDeck) {
         drawMainMenu(view);
@@ -1150,14 +1282,7 @@ void drawDashboard(const MtgGameView &view) {
         mtg_ui::kOptionalRight.y, view.tiles[1], 1);
     drawEditCounterButton();
 
-    // Only counter pages move on a horizontal swipe. Life, Casts, Tax and
-    // Commander Damage always remain visible.
-    const int dots = std::min(5,std::max(1,view.pageCount));
-    const int dotStart=179-(dots-1)*12/2;
-    if(view.pageCount>1) for(int i=0;i<dots;++i) {
-        fillRound(dotStart+i*12-3,255,6,6,3,
-                  i==view.page?kGold:color(103,112,103));
-    }
+    drawBottomDots(view);
     // Optional counter selection is handled by EDIT, not a plus icon.
 }
 
@@ -1339,15 +1464,18 @@ void drawChangeBadge(const MtgGameView &view) {
 // ten pixels. The rest of the HUD, particularly Edit, never moves.
 void bottomFromBackdrop() {
     if (!gBackdrop) return;
-    for(int y=mtg_ui::kCarouselTop;y<=mtg_ui::kCarouselBottom;++y)
-        std::memcpy(gFrame+size_t(y)*360u,gBackdrop+size_t(y)*360u,360u*2u);
+    constexpr int width=mtg_ui::kCarouselRight-mtg_ui::kCarouselLeft+1;
+    for(int y=mtg_ui::kCarouselTop;y<=mtg_ui::kCarouselBottom;++y) {
+        const size_t pos=size_t(y)*360u+mtg_ui::kCarouselLeft;
+        std::memcpy(gFrame+pos,gBackdrop+pos,size_t(width)*2u);
+    }
 }
 void drawBottomPair(const MtgGameView &view, int shift) {
     if (view.tileCount > 0)
-        drawSmallCounter(mtg_ui::kOptionalLeft.x+shift,
+        drawCachedCounter(mtg_ui::kOptionalLeft.x+shift,
                          mtg_ui::kOptionalLeft.y,view.tiles[0],0);
     if (view.tileCount > 1)
-        drawSmallCounter(mtg_ui::kOptionalRight.x+shift,
+        drawCachedCounter(mtg_ui::kOptionalRight.x+shift,
                          mtg_ui::kOptionalRight.y,view.tiles[1],1);
 }
 // Render the carousel at its *actual finger position*. Both pages are
@@ -1368,14 +1496,13 @@ void drawBottomFingerDrag(const MtgGameView &view,int offset) {
         drawBottomPair(neighbor,offset+(offset<0?mtg_ui::kCarouselTravel:-mtg_ui::kCarouselTravel));
     }
     gCounterClip=false;
-    drawEditCounterButton();
 }
 void drawBottomTransition(const MtgGameView &before,
                           const MtgGameView &after,float progress) {
     if (!gBackdrop) return;
     bottomFromBackdrop();
     const float p=std::clamp(progress,0.0f,1.0f);
-    const float eased=p*p*(3.0f-2.0f*p);
+    const float eased=mtg_menu_slide::ease(p);
     // A completed finger drag starts its snap animation where it was
     // released, instead of jumping back to the beginning of the page.
     const float smooth=gSlideStartFraction +
@@ -1389,7 +1516,18 @@ void drawBottomTransition(const MtgGameView &before,
     drawBottomPair(before,-dir*moved);
     drawBottomPair(after,dir*(travel-moved));
     gCounterClip=false;
-    drawEditCounterButton();
+}
+void drawBottomSettled(const MtgGameView &view) {
+    if(!gBackdrop) return;
+    bottomFromBackdrop();
+    gCounterClip=true;
+    gClipLeft=mtg_ui::kCarouselLeft;gClipRight=mtg_ui::kCarouselRight;
+    gClipTop=mtg_ui::kCarouselTop;gClipBottom=mtg_ui::kCarouselBottom;
+    if(view.tileCount>0) drawSmallCounter(mtg_ui::kOptionalLeft.x,
+        mtg_ui::kOptionalLeft.y,view.tiles[0],0);
+    if(view.tileCount>1) drawSmallCounter(mtg_ui::kOptionalRight.x,
+        mtg_ui::kOptionalRight.y,view.tiles[1],1);
+    gCounterClip=false;
 }
 void redrawBottomPulse(const MtgGameView &view) {
     if (!gBackdrop) return;
@@ -1399,7 +1537,6 @@ void redrawBottomPulse(const MtgGameView &view) {
     gClipTop=mtg_ui::kCarouselTop;gClipBottom=mtg_ui::kCarouselBottom;
     drawBottomPair(view,0);
     gCounterClip=false;
-    drawEditCounterButton();
 }
 
 void drawShell() {
@@ -1607,9 +1744,18 @@ DirtyRows calculateDamage(const PendingStatus &before,
     return dirty;
 }
 bool presentDirty(const DirtyRows &dirty) {
-    for (int i = 0; i < dirty.count; ++i)
-        if (!presentRows(dirty.ranges[i].start, dirty.ranges[i].end))
-            return false;
+    // Coalesce overlapping invalidation bands before touching the LCD.
+    // An input tick and a slide often invalidate the same scanlines.
+    bool rows[kHeight]{};
+    for(int i=0;i<dirty.count;++i)
+        for(int y=std::max(0,dirty.ranges[i].start);
+            y<std::min(kHeight,dirty.ranges[i].end);++y) rows[y]=true;
+    for(int y=0;y<kHeight;) {
+        if(!rows[y]) { ++y;continue; }
+        const int start=y++;
+        while(y<kHeight && rows[y]) ++y;
+        if(!presentRows(start,y)) return false;
+    }
     return true;
 }
 
@@ -1833,17 +1979,22 @@ void displayTask(void *) {
                     gSlideStartFraction = old.dragActive ?
                         std::clamp(float(std::abs(old.dragOffsetPx))/float(mtg_ui::kCarouselTravel),0.0f,1.0f) : 0.0f;
                     gAnimatedTile = -1;
-                    gAnimationStartedUs = esp_timer_get_time();
+                    gAnimationStartedUs = 0;
                 } else if (old.dragActive && !now.dragActive &&
                            old.page == now.page && gBackdrop) {
                     // An insufficient swipe glides back to the starting page.
                     gSlideFromGame=old;
                     gSnapFromOffset=old.dragOffsetPx;
                     gBottomAnimation=BottomAnimation::SnapBack;
-                    gAnimationStartedUs=esp_timer_get_time();
+                    gAnimationStartedUs=0;
+                    gSlideToGame=now;
                 } else if (now.dragActive) {
                     // Finger position is the animation clock while touching.
                     gBottomAnimation=BottomAnimation::None;
+                } else if (gBottomAnimation==BottomAnimation::Slide ||
+                           gBottomAnimation==BottomAnimation::SnapBack) {
+                    // Unrelated updates must not restart an in-flight slide.
+                    gSlideToGame=now;
                 } else {
                     int pulse = -1;
                     for (int i = 0; i < 2; ++i)
@@ -1862,7 +2013,18 @@ void displayTask(void *) {
             } else {
                 gBottomAnimation = BottomAnimation::None;
             }
-            gAnimationProgress = gBottomAnimation == BottomAnimation::None ? 1.0f : 0.0f;
+            const bool bottomSliding=gBottomAnimation==BottomAnimation::Slide ||
+                gBottomAnimation==BottomAnimation::SnapBack;
+            gAnimationProgress = gBottomAnimation==BottomAnimation::None?1.0f:
+                !gAnimationStartedUs?0.0f:bottomSliding?
+                mtg_menu_slide::progress(esp_timer_get_time()-gAnimationStartedUs):
+                std::clamp(float(esp_timer_get_time()-gAnimationStartedUs)/220000.0f,0.0f,1.0f);
+            if(gBottomAnimation!=BottomAnimation::None)
+                dirty.add(mtg_ui::kCarouselTop,mtg_ui::kCarouselBottom+1);
+            bool bottomOnly=sameDashboard && gBackdrop && gBackdropValid &&
+                dirty.count>0 && !damageMoving;
+            for(int i=0;i<dirty.count;++i)
+                bottomOnly &= dirty.ranges[i].start>=252 && dirty.ranges[i].end<=297;
             const bool damageOnly=sameDashboard && gBackdrop && gBackdropValid &&
                 dirty.count==1 && dirty.ranges[0].start==mtg_ui::kDamageTop &&
                 dirty.ranges[0].end==mtg_ui::kDamageBottom+1 &&
@@ -1877,22 +2039,39 @@ void displayTask(void *) {
                 std::strcmp(previous.game.deckId,snapshot.game.deckId)==0 &&
                 previous.game.artworkRevision==snapshot.game.artworkRevision) {
                 drawEditScrollOnly(snapshot.game);
-            } else if (snapshot.gameMode && snapshot.game.dragActive && !damageBandDirty &&
-                gBackdrop && hadFrame && previous.gameMode &&
-                previous.game.screen==MtgScreen::Dashboard &&
-                snapshot.game.screen==MtgScreen::Dashboard &&
-                std::strcmp(previous.game.deckId,snapshot.game.deckId)==0) {
-                drawBottomFingerDrag(snapshot.game,snapshot.game.dragOffsetPx);
+            } else if (bottomOnly) {
+                // Only dots and moving tiles change. Keep the surrounding
+                // chrome and pencil exactly as they were drawn.
+                for(int y=252;y<mtg_ui::kCarouselTop;++y)
+                    std::memcpy(gFrame+size_t(y)*360u,gBackdrop+size_t(y)*360u,360u*2u);
+                drawBottomDots(snapshot.game);
+                if(!snapshot.game.dragActive && !bottomSliding &&
+                   gBottomAnimation!=BottomAnimation::Pulse)
+                    drawBottomSettled(snapshot.game);
             } else if (snapshot.gameMode) {
                 drawDashboard(snapshot.game);
             } else {
                 drawState(snapshot.state,snapshot.decks,snapshot.percent,
                           snapshot.detail);
             }
-            if (gBottomAnimation == BottomAnimation::Slide)
-                drawBottomTransition(gSlideFromGame,gSlideToGame,0.0f);
-            else if (gBottomAnimation == BottomAnimation::SnapBack)
-                drawBottomFingerDrag(gSlideFromGame,gSnapFromOffset);
+            if (snapshot.gameMode && snapshot.game.screen==MtgScreen::Dashboard &&
+                snapshot.game.dragActive && gBackdrop && gBackdropValid)
+                drawBottomFingerDrag(snapshot.game,snapshot.game.dragOffsetPx);
+            else if(bottomSliding && gAnimationProgress>=1.0f) {
+                gBottomAnimation=BottomAnimation::None;
+                drawBottomSettled(snapshot.game);
+            } else if (gBottomAnimation == BottomAnimation::Slide)
+                drawBottomTransition(gSlideFromGame,gSlideToGame,gAnimationProgress);
+            else if (gBottomAnimation == BottomAnimation::SnapBack) {
+                // Live values remain current even if the dial is turned
+                // during a rejected swipe; retain the old neighbor only.
+                MtgGameView live=gSlideFromGame;
+                live.tileCount=snapshot.game.tileCount;
+                for(int i=0;i<live.tileCount && i<4;++i) live.tiles[i]=snapshot.game.tiles[i];
+                drawBottomFingerDrag(live,int(float(gSnapFromOffset)*
+                    (1.0f-mtg_menu_slide::ease(gAnimationProgress))));
+            } else if(bottomOnly && gBottomAnimation==BottomAnimation::Pulse)
+                redrawBottomPulse(snapshot.game);
             if (damageMoving && !damageOnly) drawDamageStrip(snapshot.game);
             if (snapshot.gameMode && snapshot.game.deckCount>0 &&
                 (snapshot.game.screen==MtgScreen::Dashboard ||
@@ -1914,6 +2093,11 @@ void displayTask(void *) {
                 ESP_LOGE(kTag, "LCD transfer failed; USB sync remains active");
                 break;
             }
+            const int64_t presentedUs=esp_timer_get_time();
+            if(gDamageMotion.active && !gDamageMotion.startedUs)
+                gDamageMotion.startedUs=presentedUs;
+            if(gBottomAnimation!=BottomAnimation::None && !gAnimationStartedUs)
+                gAnimationStartedUs=presentedUs;
             drawnGeneration = snapshot.generation;
             previous = snapshot;
             hadFrame = true;
@@ -1926,20 +2110,26 @@ void displayTask(void *) {
                 }
             }
             if (gBottomAnimation != BottomAnimation::None) {
-            // ~220ms eased horizontal page transition, with both outgoing
-            // and incoming content visible. One 42-row region per frame;
-            // touch/rotary events can interrupt at any moment.
-            constexpr int64_t kAnimationDurationUs = 220000;
+            // Same 180ms easing as the main menu for slides; keep the
+            // existing 220ms selection pulse. Slow frames are skipped.
+            const int64_t kAnimationDurationUs=gBottomAnimation==BottomAnimation::Pulse?
+                220000:mtg_menu_slide::kDurationUs;
             const int64_t elapsed = esp_timer_get_time() - gAnimationStartedUs;
             gAnimationProgress = std::clamp(
                 float(elapsed) / float(kAnimationDurationUs),0.0f,1.0f);
-            if (gBottomAnimation == BottomAnimation::Slide)
+            if (gAnimationProgress>=1.0f) {
+                // Final frame uses the original static renderer, preserving
+                // exact settled artwork and the latest counter values.
+                gBottomAnimation=BottomAnimation::None;
+                drawBottomSettled(snapshot.game);
+            } else if (gBottomAnimation == BottomAnimation::Slide)
                 drawBottomTransition(gSlideFromGame,gSlideToGame,gAnimationProgress);
             else if (gBottomAnimation == BottomAnimation::SnapBack) {
-                const float p=gAnimationProgress;
-                const float eased=p*p*(3.0f-2.0f*p);
-                drawBottomFingerDrag(gSlideFromGame,
-                    int(float(gSnapFromOffset)*(1.0f-eased)));
+                MtgGameView live=gSlideFromGame;
+                live.tileCount=snapshot.game.tileCount;
+                for(int i=0;i<live.tileCount && i<4;++i) live.tiles[i]=snapshot.game.tiles[i];
+                drawBottomFingerDrag(live,int(float(gSnapFromOffset)*
+                    (1.0f-mtg_menu_slide::ease(gAnimationProgress))));
             } else
                 redrawBottomPulse(snapshot.game);
             if (!presentRows(mtg_ui::kCarouselTop,mtg_ui::kCarouselBottom+1)) {
@@ -1953,7 +2143,7 @@ void displayTask(void *) {
         // Wake during either carousel's brief release animation.
         ulTaskNotifyTake(pdTRUE, gBottomAnimation==BottomAnimation::None &&
                          !gDamageMotion.active ? portMAX_DELAY :
-                         pdMS_TO_TICKS(gDamageMotion.active ? 16 : 27));
+                         std::max<TickType_t>(1,pdMS_TO_TICKS(5)));
     }
     gDisplayTask = nullptr;
     vTaskDelete(nullptr);

@@ -33,11 +33,17 @@ inline void copySpan(uint16_t *dst,const uint16_t *incoming,
                     std::size_t(end-split)*sizeof(uint16_t));
     }
 }
+inline float progress(int64_t elapsedUs) {
+    return std::clamp(float(elapsedUs)/float(kDurationUs),0.0f,1.0f);
+}
+inline float ease(float p) {
+    p=std::clamp(p,0.0f,1.0f);
+    return p*p*(3.0f-2.0f*p);
+}
 inline int offset(int64_t elapsedUs,int direction) {
     if(elapsedUs>=kDurationUs) return 0;
     if(elapsedUs<=0) return direction*kWidth;
-    const float t=float(elapsedUs)/float(kDurationUs);
-    const float eased=t*t*(3.0f-2.0f*t);
+    const float eased=ease(progress(elapsedUs));
     return direction*int((1.0f-eased)*kWidth+0.5f);
 }
 }
