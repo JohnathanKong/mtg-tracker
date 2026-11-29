@@ -2,6 +2,17 @@
 #include <cassert>
 int main() {
     using namespace mtg_ui;
+    assert(isMainMenuSwipe(335,0,-100));
+    assert(isMainMenuSwipe(280,20,-80));
+    assert(isMainMenuSwipe(280,-20,-80));
+    assert(isMainMenuSwipe(250,0,-55));
+    assert(!isMainMenuSwipe(249,0,-100));
+    assert(!isMainMenuSwipe(280,0,-54));
+    assert(!isMainMenuSwipe(280,100,-15));
+    assert(!isMainMenuSwipe(280,-100,-15));
+    assert(!isMainMenuSwipe(280,80,-60));
+    assert(!isMainMenuSwipe(280,0,100));
+    assert(!isMainMenuSwipe(280,0,0));
     assert(safelyInside(kDelta));
     assert(safelyInside(kEffectsPlaque));
     assert(safelyInside(kBatteryPlaque));

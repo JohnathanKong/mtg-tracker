@@ -54,6 +54,12 @@ constexpr int damageReleasePage(int dx,int page,int pages) {
     return offset<=-kDamageCommitThreshold ? page+1 :
            offset>=kDamageCommitThreshold ? page-1 : page;
 }
+// A deliberate upward swipe from the bottom third opens the main menu.
+// Horizontal carousel gestures and small tap movements remain independent.
+constexpr bool isMainMenuSwipe(int startY,int dx,int dy) {
+    const int horizontal=dx<0?-dx:dx;
+    return startY>=250 && dy<=-55 && horizontal*13<=(-dy)*10;
+}
 constexpr int kCarouselTravel=188;
 constexpr int kCarouselLeft=59,kCarouselRight=240;
 constexpr int kCarouselTop=264,kCarouselBottom=295;

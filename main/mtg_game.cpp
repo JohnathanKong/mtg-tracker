@@ -531,7 +531,11 @@ void previewDeck(int index,int direction=0) {
 }
 void openMainMenu() {
     if(gDirty) writeState();
-    if(gDirty) return; // Don't risk discarding a game after a failed save.
+    if(gDirty) {
+        ESP_LOGW(kTag,"Cannot open main menu: current game save failed");
+        publish();
+        return; // Don't risk discarding a game after a failed save.
+    }
     const int index=std::max(0,gActiveDeckIndex);
     gActiveDeckIndex=-1;
     gView.dragActive=false;
@@ -1138,7 +1142,19 @@ void task(void *) {
         if (!currentlyDown && down && !holdTriggered) {
             const int dx = touchX - startX;
             const int dy = touchY - startY;
+            // Resolve bottom-to-top navigation before any carousel release
+            // or tap. A diagonal gesture with a clearly vertical endpoint
+            // must not accidentally change pages or open Edit Counters.
             if (gView.screen==MtgScreen::Dashboard &&
+                mtg_ui::isMainMenuSwipe(startY,dx,dy)) {
+                draggingCounterPages=false;
+                draggingDamagePages=false;
+                gView.dragActive=false;
+                gView.dragOffsetPx=0;
+                gView.damageDragActive=false;
+                gView.damageDragOffsetPx=0;
+                openMainMenu();
+            } else if (gView.screen==MtgScreen::Dashboard &&
                 mtg_ui::contains(mtg_ui::kEffectsPlaque,startX,startY)) {
                 if (std::abs(dx)<18 && std::abs(dy)<18) tap(startX,startY);
             } else if (gView.screen==MtgScreen::Dashboard &&
