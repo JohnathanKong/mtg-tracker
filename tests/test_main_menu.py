@@ -21,6 +21,8 @@ class MainMenuTests(unittest.TestCase):
         self.assertNotIn("loadState(",preview)
         self.assertIn("hasSavedGame(deck.id)",preview)
         self.assertIn("startingValue(deck,\"life\")",g)
+        self.assertIn("mtg_tracker_order::reset(gTrackers,gHiddenTrackers",g)
+        self.assertIn("MtgGameView fresh{}",g)
         self.assertIn("selectDeck(gView.deckIndex,true)",g)
         self.assertIn("selectDeck(gView.deckIndex,false)",g)
 if __name__=="__main__":

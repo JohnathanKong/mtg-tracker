@@ -13,6 +13,7 @@
 #include "mtg_rotary.h"
 #include "mtg_delta.h"
 #include "mtg_battery.h"
+#include "mtg_tracker_order.h"
 
 #include <algorithm>
 #include <cmath>
@@ -292,6 +293,21 @@ void refreshCounterView() {
         choice.checked = alreadyActive(definition.id);
     }
 }
+void applyTrackerOrder() {
+    if(gActiveDeckIndex<0 || gActiveDeckIndex>=int(gDecks.size())) return;
+    // Preserve the selected tracker by identity, never by its old slot.
+    std::string selected;
+    if(gView.selected==MtgCounter::Dynamic && gActiveTracker>=0 &&
+        gActiveTracker<int(gTrackers.size())) selected=gTrackers[size_t(gActiveTracker)].id;
+    mtg_tracker_order::apply(gTrackers,gDecks[size_t(gActiveDeckIndex)].defaults);
+    if(!selected.empty()) {
+        for(size_t i=0;i<gTrackers.size();++i) if(gTrackers[i].id==selected) {
+            gActiveTracker=int(i);
+            gView.page=gActiveTracker/2;
+            break;
+        }
+    }
+}
 void rebuildDefaults() {
     gTrackers.clear();
     gHiddenTrackers.clear();
@@ -466,6 +482,8 @@ void loadState(const std::string &id) {
         }
     }
     gActiveTracker = -1;
+    applyTrackerOrder();
+    gAvailableDirty=true;
     gView.page = 0;
     gView.editScrollPx = 0;
 }
@@ -532,23 +550,33 @@ void selectDeck(int index,bool newGame) {
     gView.screen=MtgScreen::Dashboard;
     gView.menuDirection=0;
     if(newGame) {
-        gView.life=startingValue(deck,"life");
-        gView.poison=gView.rad=gView.damage=gView.casts=gView.deaths=0;
-        gView.activeEffects=0;
+        // Construct a clean view rather than retaining transient tiles,
+        // selection, scroll positions, or drag state from the old game.
+        MtgGameView fresh{};
+        fresh.screen=MtgScreen::Dashboard;
+        fresh.selected=MtgCounter::Life;
+        fresh.deckIndex=index;
+        fresh.deckCount=int(gDecks.size());
+        fresh.artworkRevision=gArtworkRevision;
+        std::snprintf(fresh.deckId,sizeof(fresh.deckId),"%s",deck.id.c_str());
+        std::snprintf(fresh.deckName,sizeof(fresh.deckName),"%s",deck.name.c_str());
+        std::snprintf(fresh.commander,sizeof(fresh.commander),"%s",deck.commander.c_str());
+        fresh.life=startingValue(deck,"life");
+        gView=fresh;
         gOpponentCount=3;
         gOpponentPage=0;
         gOpponentSelected=-1;
         for(int &damage:gOpponentDamage) damage=0;
         for(int i=0;i<gOpponentCount;++i)
             gOpponentDamage[i]=startingValue(deck,"commander_damage");
-        rebuildDefaults();
-        for(auto &entry:gTrackers) {
-            entry.value=startingValue(deck,entry.id);
-            setLegacyValue(entry.id,entry.value);
-        }
+        // Discard all previous visible AND hidden tracker values, including
+        // legacy counters, game-added trackers and custom counter values.
+        mtg_tracker_order::reset(gTrackers,gHiddenTrackers,deck.defaults,kMaxActiveCounters,
+            [&](const std::string &id){return startingValue(deck,id);});
+        for(const auto &entry:gTrackers) setLegacyValue(entry.id,entry.value);
         gActiveTracker=-1;
-        gView.page=0;
-        gView.editScrollPx=0;
+        gAvailable.clear();
+        gAvailableDirty=true;
     } else loadState(deck.id);
     gView.menuSaved=true;
     gDirty=true;
@@ -887,6 +915,7 @@ void tap(int x, int y) {
                         }
                     }
                     gTrackers.push_back(std::move(entry));
+                    applyTrackerOrder();
                 } else {
                     return; // Selection capacity reached.
                 }
