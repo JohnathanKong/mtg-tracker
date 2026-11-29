@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include "mtg_icon_ids.h"
+#include "mtg_scroll.h"
 
 // Life, commander casts and derived next-cast tax are permanently visible.
 // The four tile slots are populated from the deck's selected trackers;
@@ -63,7 +64,7 @@ struct MtgGameView {
     int editRowOffsetPx = 0;
     int selectedTrackerCount = 0;
     int choiceCount = 0;
-    MtgMenuChoice choices[5]{};
+    MtgMenuChoice choices[mtg_scroll::kVisibleRows]{};
 };
 
 void mtg_game_start();

@@ -11,3 +11,4 @@ __pycache__/
 main/generated/
 main/*.rgba
 main/hud_chrome_preview.png
+main/full_editor_font.bin

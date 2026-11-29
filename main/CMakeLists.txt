@@ -18,6 +18,23 @@ if(NOT MTG_ASSET_RESULT EQUAL 0)
 endif()
 message(STATUS "${MTG_ASSET_OUTPUT}")
 
+# Separate approved full-screen editor pack. The dashboard ZIP is unchanged.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_LIST_DIR}/../tools/gen_full_editor_assets.py"
+    "${CMAKE_CURRENT_LIST_DIR}/../assets/mtg_full_editor_assets.zip")
+execute_process(
+    COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_LIST_DIR}/../tools/gen_full_editor_assets.py"
+            "${MTG_GENERATED_DIR}"
+    RESULT_VARIABLE MTG_EDITOR_RESULT
+    OUTPUT_VARIABLE MTG_EDITOR_OUTPUT
+    ERROR_VARIABLE MTG_EDITOR_ERROR
+)
+if(NOT MTG_EDITOR_RESULT EQUAL 0)
+    message(FATAL_ERROR "MTG full-screen editor asset generation failed: ${MTG_EDITOR_ERROR}")
+endif()
+message(STATUS "${MTG_EDITOR_OUTPUT}")
+
 idf_component_register(
     SRCS "mtg_receiver.cpp" "mtg_display.cpp" "mtg_game.cpp"
     EMBED_FILES
@@ -37,6 +54,12 @@ idf_component_register(
         "checkbox_unchecked.rgba"
         "icon_poison.rgba"
         "icon_experience.rgba"
+        "full_editor.rgba"
+        "full_editor_row.rgba"
+        "full_editor_check_on.rgba"
+        "full_editor_check_off.rgba"
+        "full_editor_thumb.rgba"
+        "full_editor_font.bin"
     PRIV_REQUIRES
         esp_driver_usb_serial_jtag
         esp_driver_spi

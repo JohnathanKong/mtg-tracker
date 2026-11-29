@@ -9,6 +9,8 @@
 #include "mtg_display.h"
 #include "mtg_ui_geometry.h"
 #include "mtg_icon_assets.h"
+#include "mtg_editor_font.h"
+#include "mtg_scroll.h"
 #include "panel_init_commands.h"
 #include "fonts/FreeSans9pt7b.h"
 #include "fonts/FreeSans18pt7b.h"
@@ -46,7 +48,7 @@ SemaphoreHandle_t gTransferDone = nullptr;
 TaskHandle_t gDisplayTask = nullptr;
 uint16_t *gFrame = nullptr;     // 360x360 RGB565 in PSRAM
 uint16_t *gBackdrop = nullptr;  // cached art + ornate chrome (speeds up dial updates)
-uint16_t *gEditBase = nullptr;  // cached editor modal, excluding scrolling rows
+uint16_t *gEditBase = nullptr;  // cached full-screen editor, excluding scrolling rows
 bool gEditBaseValid = false;
 char gBackdropDeck[96]{};
 uint32_t gBackdropRevision = 0;
@@ -74,6 +76,14 @@ extern "C" const uint8_t checkboxChecked[] asm("_binary_checkbox_checked_rgba_st
 extern "C" const uint8_t checkboxUnchecked[] asm("_binary_checkbox_unchecked_rgba_start");
 extern "C" const uint8_t poisonAsset[] asm("_binary_icon_poison_rgba_start");
 extern "C" const uint8_t experienceAsset[] asm("_binary_icon_experience_rgba_start");
+// Dedicated editor artwork, independent of the locked dashboard asset pack.
+extern "C" const uint8_t fullEditorAsset[] asm("_binary_full_editor_rgba_start");
+extern "C" const uint8_t fullEditorRow[] asm("_binary_full_editor_row_rgba_start");
+extern "C" const uint8_t fullEditorCheckOn[] asm("_binary_full_editor_check_on_rgba_start");
+extern "C" const uint8_t fullEditorCheckOff[] asm("_binary_full_editor_check_off_rgba_start");
+extern "C" const uint8_t fullEditorThumb[] asm("_binary_full_editor_thumb_rgba_start");
+extern "C" const uint8_t fullEditorFontStart[] asm("_binary_full_editor_font_bin_start");
+extern "C" const uint8_t fullEditorFontEnd[] asm("_binary_full_editor_font_bin_end");
 extern "C" const uint8_t font_start[] asm("_binary_ui_font_atlas_lz4_start");
 extern "C" const uint8_t font_end[] asm("_binary_ui_font_atlas_lz4_end");
 
@@ -586,40 +596,6 @@ void atlasText(TextRect rect, const char *text, int fontSize,
     }
 }
 
-// Soft distance-field rounded capsules avoid the stair-stepped 1px edges of
-// pixel-box drawing. All geometry is native 360x360 and remains dynamic.
-void softCapsule(int x, int y, int w, int h, int radius,
-                 uint8_t borderR, uint8_t borderG, uint8_t borderB,
-                 bool selected = false) {
-    const float r = float(radius);
-    const float halfW = float(w) * 0.5f;
-    const float halfH = float(h) * 0.5f;
-    for (int py = 0; py < h; ++py) {
-        for (int px = 0; px < w; ++px) {
-            const float qx = std::fabs(float(px) + 0.5f - halfW) - (halfW - r);
-            const float qy = std::fabs(float(py) + 0.5f - halfH) - (halfH - r);
-            const float dist = (qx > 0.0f && qy > 0.0f) ?
-                std::sqrt(qx * qx + qy * qy) - r :
-                std::max(qx, qy) - r;
-            // Almost all pixels lie on straight sides/interiors. Only
-            // the rounded corners need an expensive sqrt on the ESP32-S3.
-            const float coverage = std::clamp(0.65f - dist, 0.0f, 1.0f);
-            if (coverage <= 0) continue;
-            blendInk(x + px, y + py,
-                     selected ? 15 : 8, selected ? 49 : 30, 31,
-                     int(195.0f * coverage));
-            const float stroke = std::clamp(1.05f - std::fabs(dist + 0.55f),
-                                             0.0f, 1.0f);
-            if (stroke > 0.0f)
-                blendInk(x + px, y + py, borderR, borderG, borderB,
-                         int(245.0f * stroke));
-        }
-    }
-}
-void drawCheckBox(int x,int y,bool checked) {
-    assetBlit(checked ? checkboxChecked : checkboxUnchecked,x,y,20,20);
-}
-
 enum class BottomAnimation : uint8_t { None, Slide, Pulse, SnapBack };
 BottomAnimation gBottomAnimation = BottomAnimation::None;
 int64_t gAnimationStartedUs = 0;
@@ -725,40 +701,117 @@ void drawEditCounterButton() {
 // opponent and circular borders. These components have complete geometry and
 // are independently composited over the deck artwork.
 
-// Draw the changing part of the Edit Counters screen without touching
-// its decorative frame, header, artwork or footer.
-void drawEditDynamic(const MtgGameView &view) {
-    char count[24];
-    std::snprintf(count,sizeof(count),"%d SELECTED",view.selectedTrackerCount);
-    atlasText({91,96,178,14},count,0,kMuted);
-    gCounterClip=true;
-    gClipLeft=55;gClipRight=305;gClipTop=110;gClipBottom=293;
-    for (int i=0;i<view.choiceCount;++i) {
-        const int y=110+i*46-view.editRowOffsetPx;
-        assetBlit(view.choices[i].checked ?
-                  editorRowChecked : editorRowUnchecked,55,y,250,39);
-        drawCheckBox(69,y+10,view.choices[i].checked);
-        drawTrackerIcon(100,y+8,view.choices[i].icon);
-        atlasText({128,y+7,159,25},view.choices[i].label,0,
-                  view.choices[i].checked?kIvory:kMuted);
+// The editor has its own native title-case glyphs. The main-page font atlas,
+// glyph metrics, colours and every existing dashboard text call remain unchanged.
+mtg_editor_font::Font gEditorFont;
+bool gEditorFontAttempted = false;
+bool gEditorFontReady = false;
+void drawEditorLabel(TextRect rect,const char *label) {
+    if (!gEditorFontAttempted) {
+        gEditorFontAttempted=true;
+        gEditorFontReady=gEditorFont.load(fullEditorFontStart,
+            size_t(fullEditorFontEnd-fullEditorFontStart));
+        if (!gEditorFontReady) ESP_LOGE(kTag,"Invalid editor font asset");
     }
-    gCounterClip=false;
-    softCapsule(309,110,4,184,2,64,67,67);
-    const int contentPx=std::max(184,view.editTotalRows*46);
-    const int thumbH=std::clamp(184*184/contentPx,23,184);
-    const int thumbY=110+(view.editMaxScrollPx>0?
-        view.editScrollPx*(184-thumbH)/view.editMaxScrollPx:0);
-    softCapsule(307,thumbY,8,thumbH,4,229,185,107);
+    if (!gEditorFontReady) return; // build-time validation also checks every glyph
+    char text[36]{};
+    mtg_editor_font::asciiLabel(label,text,sizeof(text));
+    int left=0;
+    const mtg_editor_font::Face *face=&gEditorFont.faces[0];
+    for (int i=0;i<mtg_editor_font::kFaceCount;++i) {
+        face=&gEditorFont.faces[i];
+        if (mtg_editor_font::width(*face,text,left)<=rect.w) break;
+    }
+    if (mtg_editor_font::width(*face,text,left)>rect.w) {
+        int n=std::min(int(std::strlen(text)),int(sizeof(text))-4);
+        do {
+            text[n]='.';text[n+1]='.';text[n+2]='.';text[n+3]=0;
+            if (mtg_editor_font::width(*face,text,left)<=rect.w || n==0) break;
+            --n;
+        } while (true);
+    }
+    // Position the actual leftmost ink, not the typographic advance box,
+    // at rect.x. Every label starts exactly 5 physical pixels after its icon.
+    int pen=rect.x-left;
+    const int baseline=rect.y+(rect.h+int(face->size)*7/10)/2;
+    for (const unsigned char *p=reinterpret_cast<const unsigned char *>(text);*p;++p) {
+        const auto &glyph=face->glyphs[*p-32];
+        for (int gy=0;gy<glyph.height;++gy)
+            for (int gx=0;gx<glyph.width;++gx) {
+                const int x=pen+glyph.left+gx,y=baseline+glyph.top+gy;
+                if(x>=rect.x && x<rect.x+rect.w && y>=rect.y && y<rect.y+rect.h)
+                    blendInk(x,y,247,231,189,glyph.alpha[gy*glyph.width+gx]);
+            }
+        pen+=glyph.advance;
+    }
 }
 
-// The fast path restores only 202 rows of the static menu background.
-// The rest of the framebuffer was already painted in the last frame, so
-// there is no need to recompose the whole round-screen artwork.
+// Only the count, rows and proportional scroll thumb are live. The fixed
+// title, bezel, divider, arrows and DONE lettering are the approved pixels.
+void drawEditDynamic(const MtgGameView &view) {
+    using namespace mtg_scroll;
+    char count[24];
+    std::snprintf(count,sizeof(count),"%d SELECTED",view.selectedTrackerCount);
+    atlasText({137,kCountTop,86,kCountBottom-kCountTop},count,0,kIvory);
+    gCounterClip=true;
+    gClipLeft=kListLeft;gClipRight=kListRight-1;
+    gClipTop=kViewportTop;gClipBottom=kViewportBottom-1;
+    for (int i=0;i<view.choiceCount && i<kVisibleRows;++i) {
+        const int y=kViewportTop+kRowInsetY+i*kRowHeight-view.editRowOffsetPx;
+        assetBlit(fullEditorRow,kListLeft,y,kListRight-kListLeft,kRowArtHeight);
+        assetBlit(view.choices[i].checked?fullEditorCheckOn:fullEditorCheckOff,
+                  kCheckX,y+4,20,20);
+        drawTrackerIcon(kIconX,y+2,view.choices[i].icon);
+        drawEditorLabel({kLabelX,y,kLabelRight-kLabelX,kRowArtHeight},view.choices[i].label);
+    }
+    gCounterClip=false;
+
+    constexpr int trackHeight=kTrackBottom-kTrackTop;
+    const int contentPx=std::max(kViewportHeight,view.editTotalRows*kRowHeight);
+    const int thumbH=std::clamp(trackHeight*kViewportHeight/contentPx,16,trackHeight);
+    const int thumbY=kTrackTop+(view.editMaxScrollPx>0?
+        view.editScrollPx*(trackHeight-thumbH)/view.editMaxScrollPx:0);
+    // Retain the actual painted gold thumb caps; scale only its middle.
+    constexpr int cap=4;
+    for(int row=0;row<thumbH;++row) {
+        int src;
+        if(row<cap) src=row;
+        else if(row>=thumbH-cap) src=kThumbSourceHeight-(thumbH-row);
+        else src=cap+(row-cap)*(kThumbSourceHeight-2*cap)/(thumbH-2*cap);
+        assetBlit(fullEditorThumb+size_t(src)*kThumbWidth*4u,kThumbX,thumbY+row,kThumbWidth,1);
+    }
+}
+
+// Full-page renderer: no dashboard chrome behind this screen. The real deck
+// RGB565 artwork is composited under the transparent header aperture.
+void drawFullEditor(const MtgGameView &view) {
+    std::fill_n(gFrame,size_t(kWidth)*kHeight,color(7,18,17));
+    if (gHasArt) {
+        // Existing synced artwork occupies the upper 205px. Centre-crop it
+        // to the shallow editor banner, preserving aspect ratio.
+        for(int y=0;y<72;++y) {
+            const int sy=std::clamp(102+(y-40)*360/256,0,204);
+            for(int x=0;x<kWidth;++x) {
+                const int sx=std::clamp((x-52)*360/256,0,359);
+                pixel(x,y,gArt[sy*360+sx]);
+            }
+        }
+    }
+    assetBlit(fullEditorAsset,0,0,360,360);
+    if (!gHasArt) atlasText({115,27,130,16},"SYNC ART",0,kMuted);
+    gEditBaseValid=false;
+    if (gEditBase) {
+        std::memcpy(gEditBase,gFrame,360u*360u*2u);
+        gEditBaseValid=true;
+    }
+    drawEditDynamic(view);
+}
+
+// Scroll changes only this band, preserving the title, artwork, and footer.
 void drawEditScrollOnly(const MtgGameView &view) {
     if (!gEditBase) return;
-    for (int y=94;y<296;++y)
-        std::memcpy(gFrame+size_t(y)*360u,
-                    gEditBase+size_t(y)*360u,360u*2u);
+    for(int y=mtg_scroll::kCountTop;y<mtg_scroll::kViewportBottom;++y)
+        std::memcpy(gFrame+size_t(y)*360u,gEditBase+size_t(y)*360u,360u*2u);
     drawEditDynamic(view);
 }
 
@@ -879,16 +932,14 @@ void drawDamageStrip(const MtgGameView &view) {
 
 void drawDashboard(const MtgGameView &view) {
     loadArtFor(view);
+    if (view.screen==MtgScreen::EditCounters && view.deckCount>0) {
+        drawFullEditor(view);
+        return;
+    }
     bool reuse = gBackdrop && gBackdropValid &&
                  std::strcmp(gBackdropDeck, view.deckId) == 0 &&
                  gBackdropRevision == view.artworkRevision;
-    // The static modal shape/title do not need to be redrawn on each
-    // touch sample. Cached base + a small clipped row repaint is much cheaper.
-    const bool editReuse = reuse && gEditBaseValid && gEditBase &&
-                           view.screen == MtgScreen::EditCounters;
-    if (editReuse) {
-        std::memcpy(gFrame, gEditBase, 360u * 360u * 2u);
-    } else if (reuse) {
+    if (reuse) {
         std::memcpy(gFrame, gBackdrop, 360u * 360u * 2u);
     } else {
         gEditBaseValid = false;
@@ -934,20 +985,6 @@ void drawDashboard(const MtgGameView &view) {
         chromePanel(184, 196, 102, 51, 11, kTeal, kSurface);
         aaText({78, 204, 92, 33}, "RESET", FreeSans18pt7b, 15, kIvory);
         aaText({189, 204, 92, 33}, "CANCEL", FreeSans18pt7b, 15, kIvory);
-        return;
-    }
-
-    if (view.screen == MtgScreen::EditCounters) {
-        if (!editReuse) {
-            assetBlit(editorAsset,36,72,288,244);
-            atlasText({73, 78, 213, 23}, "EDIT COUNTERS", 0, kGold);
-            if (gEditBase) {
-                std::memcpy(gEditBase,gFrame,360u * 360u * 2u);
-                gEditBaseValid=true;
-            }
-        }
-        drawEditDynamic(view);
-        atlasText({136,297,88,17},"DONE",0,kGold);
         return;
     }
 
@@ -1204,38 +1241,26 @@ DirtyRows calculateDamage(const PendingStatus &before,
         a.artworkRevision != b.artworkRevision ||
         std::strcmp(a.deckId, b.deckId) != 0)
         return DirtyRows::full();
-    if (a.screen != b.screen) {
-        DirtyRows dirty;
-        // The modal lives entirely below the artwork header. Opening and
-        // closing it never require retransmitting the upper display rows.
-        if ((a.screen == MtgScreen::Dashboard && b.screen == MtgScreen::EditCounters) ||
-            (b.screen == MtgScreen::Dashboard && a.screen == MtgScreen::EditCounters)) {
-            dirty.add(71,337);
-            return dirty;
-        }
-        return DirtyRows::full();
-    }
+    // Entering or leaving a dedicated screen must replace all LCD rows,
+    // including the editor's independent artwork header and footer.
+    if (a.screen != b.screen) return DirtyRows::full();
 
     DirtyRows dirty;
     if (b.screen == MtgScreen::EditCounters) {
-        // Continuous scroll only changes the 184px viewport and scrollbar.
-        // Keep the modal title/footer stationary.
-        if (a.editScrollPx != b.editScrollPx ||
-            a.editFirstRow != b.editFirstRow ||
-            a.editRowOffsetPx != b.editRowOffsetPx ||
-            a.choiceCount != b.choiceCount) {
-            dirty.add(109, 296);
-            return dirty;
-        }
-        if (a.selectedTrackerCount != b.selectedTrackerCount)
-            dirty.add(94, 112);
-        for (int i = 0; i < b.choiceCount && i < 5; ++i)
-            if (a.choices[i].checked != b.choices[i].checked ||
-                a.choices[i].icon != b.choices[i].icon ||
-                std::strcmp(a.choices[i].label,b.choices[i].label) != 0) {
-                dirty.add(109,296);
-                break;
-            }
+        using namespace mtg_scroll;
+        if(a.selectedTrackerCount!=b.selectedTrackerCount)
+            dirty.add(kCountTop,kCountBottom);
+        bool listChanged=a.editScrollPx!=b.editScrollPx ||
+            a.editFirstRow!=b.editFirstRow ||
+            a.editRowOffsetPx!=b.editRowOffsetPx ||
+            a.editTotalRows!=b.editTotalRows ||
+            a.editMaxScrollPx!=b.editMaxScrollPx ||
+            a.choiceCount!=b.choiceCount;
+        for(int i=0;i<b.choiceCount && i<kVisibleRows;++i)
+            listChanged|=a.choices[i].checked!=b.choices[i].checked ||
+                a.choices[i].icon!=b.choices[i].icon ||
+                std::strcmp(a.choices[i].label,b.choices[i].label)!=0;
+        if(listChanged) dirty.add(kViewportTop,kViewportBottom);
         return dirty;
     }
     if (b.screen != MtgScreen::Dashboard)

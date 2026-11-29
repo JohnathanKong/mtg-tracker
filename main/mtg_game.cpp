@@ -247,8 +247,7 @@ void refreshCounterView() {
         refreshAvailable();
         gAvailableDirty = false;
     }
-    // The list is laid out in physical pixels. Four rows fit; the fifth
-    // is partially visible during a drag instead of jumping by whole rows.
+    // Native pixel scroll; five rows fit, with a sixth during a drag.
     gView.editTotalRows = int(gAvailable.size());
     gView.editMaxScrollPx = mtg_scroll::maxScroll(gView.editTotalRows);
     gView.editScrollPx = mtg_scroll::clampScroll(
@@ -719,14 +718,26 @@ void tap(int x, int y) {
         return;
     }
     if (gView.screen == MtgScreen::EditCounters) {
-        // Checkboxes change visibility, not values. The footer DONE
-        // target is inside the ornate modal, below the scrolling viewport.
-        if (y < 90 || (y >= 295 && y <= 326 && x >= 111 && x <= 250)) {
+        // This is a dedicated page; only its fixed DONE button exits.
+        // Checkboxes change visibility, never counter values.
+        if (mtg_scroll::isDone(x,y)) {
             gView.screen = MtgScreen::Dashboard;
             publish();
             return;
         }
-        if (y >= 110 && y < 294 && x >= 55 && x <= 305) {
+        if (mtg_scroll::isScrollbar(x,y)) {
+            if (gView.editMaxScrollPx > 0) {
+                int target = gView.editScrollPx;
+                if (y < mtg_scroll::kTrackTop) target -= mtg_scroll::kRowHeight;
+                else if (y >= mtg_scroll::kTrackBottom) target += mtg_scroll::kRowHeight;
+                else target = (y-mtg_scroll::kTrackTop)*gView.editMaxScrollPx /
+                              (mtg_scroll::kTrackBottom-mtg_scroll::kTrackTop-1);
+                gView.editScrollPx = mtg_scroll::clampScroll(target,int(gAvailable.size()));
+                publish();
+            }
+            return;
+        }
+        if (mtg_scroll::isList(x,y)) {
             const int index = mtg_scroll::tappedIndex(
                 y,gView.editScrollPx,int(gAvailable.size()));
             if (index >= 0 && index < int(gAvailable.size())) {
@@ -875,9 +886,7 @@ void task(void *) {
             // follows the finger pixel-for-pixel, rather than selecting a
             // different four-row page when the touch ends.
             if (gView.screen == MtgScreen::EditCounters &&
-                startY >= mtg_scroll::kViewportTop &&
-                startY < mtg_scroll::kViewportBottom &&
-                startX >= 55 && startX <= 305) {
+                mtg_scroll::isScrollGesture(startX,startY)) {
                 const int dx = x - startX;
                 const int dy = y - startY;
                 if (!draggingEdit && std::abs(dy) >= 7 &&
