@@ -43,23 +43,24 @@ inline float ease(float p) {
     p=std::clamp(p,0.0f,1.0f);
     return p*p*(3.0f-2.0f*p);
 }
-// Compose an upward screen transition from immutable cached frames.
-// moved=0 shows the dashboard; moved=height shows the menu. No pixels
-// from outside either screen can enter the destination buffer.
-inline void upward(uint16_t *dst,const uint16_t *outgoing,
-                   const uint16_t *incoming,int width,int height,int moved) {
+// A sliding overlay, NOT a push transition. The dashboard stays at
+// exactly the same coordinates. Only the menu translates upward.
+// Return the first covered row; rows above it are unchanged on the LCD.
+inline int upwardOverlay(uint16_t *dst,const uint16_t *dashboard,
+                         const uint16_t *menu,int width,int height,int moved) {
     moved=std::clamp(moved,0,height);
-    const std::size_t remaining=std::size_t(height-moved)*width;
+    const int top=height-moved;
+    const std::size_t remaining=std::size_t(top)*width;
     const std::size_t entering=std::size_t(moved)*width;
-    if(remaining) std::memcpy(dst,outgoing+std::size_t(moved)*width,
-                             remaining*sizeof(uint16_t));
-    if(entering) std::memcpy(dst+remaining,incoming,entering*sizeof(uint16_t));
+    if(remaining) std::memcpy(dst,dashboard,remaining*sizeof(uint16_t));
+    if(entering) std::memcpy(dst+remaining,menu,entering*sizeof(uint16_t));
+    return top;
 }
 // LCD RAM is updated in strips, not atomically. An upward transition
 // must send the entering bottom edge first, not wipe down from the top.
 struct Band { int start,end; };
-constexpr Band upwardBand(int end,int maxRows) {
-    return {std::max(0,end-maxRows),end};
+constexpr Band upwardBand(int end,int maxRows,int top=0) {
+    return {std::max(top,end-maxRows),end};
 }
 inline int offset(int64_t elapsedUs,int direction) {
     if(elapsedUs>=kDurationUs) return 0;

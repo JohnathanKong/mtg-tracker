@@ -41,11 +41,14 @@ class MainMenuTests(unittest.TestCase):
         self.assertIn("presentRows(gMenuTop,gMenuBottom)",code)
     def test_vertical_transfer_order(self):
         code=(ROOT/"main/mtg_display.cpp").read_text()
-        vertical=code.split("bool presentUpwardFrame()",1)[1].split("struct DirtyRows",1)[0]
-        self.assertIn("upwardBand(end,kRowsPerTransfer)",vertical)
+        vertical=code.split("bool presentUpwardFrame(int top)",1)[1].split("struct DirtyRows",1)[0]
+        self.assertIn("upwardBand(end,kRowsPerTransfer,top)",vertical)
+        self.assertIn("end>top",vertical)
         self.assertIn("presentRows(band.start,band.end)",vertical)
         self.assertIn("end=band.start",vertical)
-        self.assertEqual(code.count("if(!presentUpwardFrame()) break;"),1)
+        self.assertEqual(code.count("if(!presentUpwardFrame(top)) break;"),1)
+        self.assertIn("mtg_menu_slide::upwardOverlay(",code)
+        self.assertNotIn("mtg_menu_slide::upward(",code)
         self.assertIn("if(!gNavSliding &&",code)
         self.assertIn("const bool animate=!gNavSliding",code)
         self.assertIn("const bool full=gNavSliding",code)

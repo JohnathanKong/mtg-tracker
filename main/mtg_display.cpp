@@ -81,7 +81,7 @@ int64_t gMenuStartedUs=0;
 int gMenuDirection=1;
 int gMenuFrames=0;
 int gMenuLastShift=0;
-// Two optional full frames for the dashboard -> menu vertical transition.
+// Immutable dashboard underlay and moving menu overlay.
 uint16_t *gNavOutgoing=nullptr,*gNavIncoming=nullptr;
 bool gNavSliding=false;
 int64_t gNavStartedUs=0;
@@ -1782,11 +1782,12 @@ bool presentRows(int startRow, int endRow) {
     }
     return true;
 }
-// A vertical transition has exactly one presentation path. Send the
-// bottom band first, then proceed upward for every composed frame.
-bool presentUpwardFrame() {
-    for(int end=kHeight;end>0;) {
-        const auto band=mtg_menu_slide::upwardBand(end,kRowsPerTransfer);
+// Transfer only rows actually covered by the rising menu. The exposed
+// dashboard remains untouched on the LCD, not merely redrawn in place.
+bool presentUpwardFrame(int top) {
+    top=std::clamp(top,0,kHeight);
+    for(int end=kHeight;end>top;) {
+        const auto band=mtg_menu_slide::upwardBand(end,kRowsPerTransfer,top);
         if(!presentRows(band.start,band.end)) return false;
         end=band.start;
     }
@@ -2044,9 +2045,9 @@ void displayTask(void *) {
                 gNavLastMoved=-1;
                 gMenuSliding=false;
             }
-            // Build the destination offscreen. Navigation is the sole owner
-            // of LCD presentation until it finishes. A detent during it
-            // updates its destination without restarting the vertical motion.
+            // Build the overlay offscreen. The frozen dashboard stays at
+            // its original coordinates and only the covered rows change.
+            // Navigation owns LCD presentation until it finishes.
             const bool rebuild=identityChanged || shellChanged ||
                 (menuCacheAvailable() && !gMenuCacheValid);
             if(rebuild) {
@@ -2090,8 +2091,9 @@ void displayTask(void *) {
                 const int moved=360-mtg_menu_slide::offset(
                     esp_timer_get_time()-gNavStartedUs,1);
                 if(rebuild || moved!=gNavLastMoved) {
-                    mtg_menu_slide::upward(gFrame,gNavOutgoing,gNavIncoming,360,360,moved);
-                    if(!presentUpwardFrame()) break;
+                    const int top=mtg_menu_slide::upwardOverlay(
+                        gFrame,gNavOutgoing,gNavIncoming,kWidth,kHeight,moved);
+                    if(!presentUpwardFrame(top)) break;
                     gNavLastMoved=moved;
                 }
                 if(moved==360) gNavSliding=false;

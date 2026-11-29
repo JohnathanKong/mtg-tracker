@@ -15,28 +15,27 @@ int main() {
             assert(out[x]==(s.outgoing?old[s.x]:next[s.x]));
         }
     }
-    // Incoming menu starts below the old dashboard and rises, never
-    // replacing the old screen from top to bottom.
+    // Menu slides over the dashboard, never pushing or translating it.
     std::array<uint16_t,12> dashboard{},menu{},screen{};
     for(int i=0;i<12;++i) {dashboard[i]=100+i;menu[i]=200+i;}
     for(int moved=0;moved<=4;++moved) {
-        upward(screen.data(),dashboard.data(),menu.data(),3,4,moved);
-        for(int y=0;y<4;++y) for(int x=0;x<3;++x) {
-            const int source=y+moved;
-            assert(screen[y*3+x]==(source<4?dashboard[source*3+x]:menu[(source-4)*3+x]));
+        const int top=upwardOverlay(screen.data(),dashboard.data(),menu.data(),3,4,moved);
+        assert(top==4-moved);
+        for(int y=0;y<4;++y) for(int x=0;x<3;++x)
+            assert(screen[y*3+x]==(y<top?dashboard[y*3+x]:menu[(y-top)*3+x]));
+    }
+    // No uncovered rows may be transmitted, at any overlay position.
+    for(int top=0;top<=360;++top) {
+        int end=360,count=0;
+        while(end>top) {
+            const auto band=upwardBand(end,32,top);
+            assert(band.end==end && band.start<end && band.start>=top);
+            assert(band.end-band.start<=32);
+            end=band.start;
+            ++count;
         }
+        assert(end==top && count==(360-top+31)/32);
     }
-    int end=360;
-    int count=0;
-    while(end>0) {
-        const auto band=upwardBand(end,32);
-        assert(band.end==end && band.start<end && band.start>=0);
-        assert(band.end-band.start<=32);
-        if(count==0) assert(band.start==328);
-        end=band.start;
-        ++count;
-    }
-    assert(count==12 && end==0);
     assert(offset(kFirstMotionUs,1)<360);
     assert(offset(kFirstMotionUs,1)>0);
     assert(offset(0,1)==360 && offset(0,-1)==-360);
